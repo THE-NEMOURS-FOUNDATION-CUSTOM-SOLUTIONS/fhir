@@ -188,6 +188,58 @@ def map_concept_codes(prrocessed_data, map_dict):
     obs_df.loc[:, 'range_code'] = obs_df['concept_id'].astype(str) + "_" + obs_df['quartile'].astype(str)
     obs_df.loc[:, 'feat_dict'] = obs_df['range_code'].map(feat_vocab)
     obs_df = obs_df.drop(['range_code'], axis=1)
+    ############################### Feed BMI (after age 2) to the model ################################
+    # process_input() splits BMI rows out of the observations (for the chart), which meant the model's
+    # yearly BMI decoder feature (LOINC 39156-5 -> concept 3038553, quantized by meas_q) was always missing.
+    # Under 24 months the model uses the WFL stage features (bmi_stage) instead, so only add later BMIs.
+    bmi_concept = loinc2concept.get('39156-5')
+    if bmi_concept is not None and len(bmi_df):
+        bmi_obs = bmi_df[(bmi_df['age_dict'] > 24) & bmi_df['value'].notna()].copy()
+        if len(bmi_obs):
+            bmi_obs['concept_id'] = bmi_concept
+            bmi_obs['quartile'] = bmi_obs['value'].apply(lambda v: calc_q(bmi_concept, float(v), meas_q))
+            bmi_obs['feat_dict'] = (bmi_obs['concept_id'].astype(str) + "_" + bmi_obs['quartile']).map(feat_vocab)
+            bmi_obs = bmi_obs[bmi_obs['feat_dict'].notna()]
+            obs_df = pd.concat([obs_df, bmi_obs[obs_df.columns.intersection(bmi_obs.columns)]],
+                               ignore_index=True).sort_values(by=['age'])
+    ############################### Feed BMI percentile (after age 2) ################################
+    # The model was trained with BMI-for-age percentile (LOINC 59576-9 -> concept 40762638) as a separate
+    # yearly input. The app only used it when the source sent that exact observation, so it was usually
+    # missing. Compute it from BMI with the CDC L/M/S table when the source didn't provide one.
+    pct_concept = loinc2concept.get('59576-9')
+    if pct_concept is not None and bmi_concept is not None and len(bmi_df):
+        sex_code = 2 if str(prrocessed_data['patient'].gender).lower() == 'female' else 1
+        have = set(obs_df.loc[obs_df['concept_id'].astype(str) == str(pct_concept), 'age_dict'])
+        pct_obs = bmi_df[(bmi_df['age_dict'] > 24) & bmi_df['value'].notna() & ~bmi_df['age_dict'].isin(have)].copy()
+        if len(pct_obs):
+            pct_obs['value'] = pct_obs.apply(lambda r: bmi_to_percentile(float(r['value']), float(r['age']), sex_code), axis=1)
+            pct_obs['code'], pct_obs['display'] = '59576-9', 'Body mass index (BMI) [Percentile] Per age and sex'
+            pct_obs['unit'] = '%'
+            pct_obs['concept_id'] = pct_concept
+            pct_obs['quartile'] = pct_obs['value'].apply(lambda v: calc_q(pct_concept, float(v), meas_q))
+            pct_obs['feat_dict'] = (pct_obs['concept_id'].astype(str) + "_" + pct_obs['quartile']).map(feat_vocab)
+            pct_obs = pct_obs[pct_obs['feat_dict'].notna()]
+            obs_df = pd.concat([obs_df, pct_obs[obs_df.columns.intersection(pct_obs.columns)]],
+                               ignore_index=True).sort_values(by=['age'])
+    ############################### Feed BMI z-score (after age 2) -- ASSUMED ################################
+    # ASSUMPTION, pending confirmation from the original author: concept 2000000043 (no LOINC code) is the
+    # BMI-for-age z-score. Its training cut-points (-0.52, 0.09, 0.61, 1.2) fit a z-score, and adding it made
+    # predictions track children's own percentiles noticeably better in local tests. Remove this block if the
+    # author says the concept is something else.
+    z_concept = '2000000043'
+    if bmi_concept is not None and len(bmi_df) and z_concept in meas_q.index:
+        sex_code = 2 if str(prrocessed_data['patient'].gender).lower() == 'female' else 1
+        z_obs = bmi_df[(bmi_df['age_dict'] > 24) & bmi_df['value'].notna()].copy()
+        if len(z_obs):
+            z_obs['value'] = z_obs.apply(lambda r: bmi_to_zscore(float(r['value']), float(r['age']), sex_code), axis=1)
+            z_obs['code'], z_obs['display'] = 'bmi-zscore', 'BMI-for-age z-score (computed, CDC)'
+            z_obs['unit'] = 'z'
+            z_obs['concept_id'] = z_concept
+            z_obs['quartile'] = z_obs['value'].apply(lambda v: calc_q(z_concept, float(v), meas_q))
+            z_obs['feat_dict'] = (z_concept + "_" + z_obs['quartile']).map(feat_vocab)
+            z_obs = z_obs[z_obs['feat_dict'].notna()]
+            obs_df = pd.concat([obs_df, z_obs[obs_df.columns.intersection(z_obs.columns)]],
+                               ignore_index=True).sort_values(by=['age'])
     ############################### Map Conditions Codes ################################
     # 'system', 'code', 'display', 'date', 'age', 'age_dict'
     cond_df['feat'] = cond_df['code'].apply(lambda x: snomed2desc.get(str(x).strip(), -444))
@@ -209,8 +261,9 @@ def extract_representations(processed_data, map_dict, obser_pred_wins):
     demo = extract_demo_data(processed_data, map_dict)
     enc = extract_enc_data(processed_data)
     dec = extract_dec_data(processed_data, map_dict, obser_pred_wins)
-    if len(dec):  # check if there is any record in decorder representation dataframe
-        demo, enc, dec = duplicate(demo, enc, dec)
+    # Always duplicate: the encoder squeezes a batch of 1 into a 1-D tensor, which breaks the decoder.
+    # (Previously skipped for age-2 patients, whose decoder frame is empty, causing a crash.)
+    demo, enc, dec = duplicate(demo, enc, dec)
 
     return {"demo": demo, "enc": enc, "dec": dec}
 
@@ -224,9 +277,10 @@ def duplicate(demo, enc, dec):
     enc2['person_id'] = enc2['person_id'] + 1000
     enc = pd.concat([enc, enc2], ignore_index=True)
 
-    dec2 = dec.copy()
-    dec2['person_id'] = dec2['person_id'] + 1000
-    dec = pd.concat([dec, dec2], ignore_index=True)
+    if len(dec):
+        dec2 = dec.copy()
+        dec2['person_id'] = dec2['person_id'] + 1000
+        dec = pd.concat([dec, dec2], ignore_index=True)
 
     return demo, enc, dec
 
@@ -442,19 +496,36 @@ def calc_bmip(data, map_dict):
             return 'Not Available'
 
 
+_CDC_LMS = None
+
+
+def bmi_to_zscore(bmi, age_months, sex_code):
+    """CDC BMI-for-age z-score from the L/M/S values in data/bmip.csv. sex_code: 1 = male, 2 = female."""
+    global _CDC_LMS
+    if _CDC_LMS is None:
+        _CDC_LMS = pd.read_csv(data_folder + "bmip.csv")
+    lms = _CDC_LMS[_CDC_LMS['Sex'] == sex_code]
+    row = lms.iloc[(lms['Agemos'] - age_months).abs().argmin()]
+    L, M, S = float(row['L']), float(row['M']), float(row['S'])
+    return math.log(bmi / M) / S if abs(L) < 1e-9 else ((bmi / M) ** L - 1) / (L * S)
+
+
+def bmi_to_percentile(bmi, age_months, sex_code):
+    """CDC BMI-for-age percentile (0-100)."""
+    from scipy.stats import norm
+    return float(norm.cdf(bmi_to_zscore(bmi, age_months, sex_code)) * 100)
+
+
 def calc_q(concept_id, value, meas_q):
+    # Training (ObesityPrediction/cohort_selection_2.ipynb) bucketed every measurement with
+    # pd.qcut(values, 5, labels=False): bucket 0 = [min, 20th pct], 1 = (20th, 40th], ... 4 = above the 80th.
+    # meas_q_intervals.csv stores the first five bin edges: q1 = min, q2 = 20th ... q5 = 80th percentile.
+    # (The previous version compared against q1, the minimum, so every value landed one bucket too high
+    # and q5 was never used.)
     if concept_id in meas_q.index:
         qs = meas_q.loc[concept_id]
-        if value < qs['q1']:
-            return "0"
-        elif value < qs['q2']:
-            return "1"
-        elif value < qs['q3']:
-            return "2"
-        elif value < qs['q4']:
-            return "3"
-        else:
-            return "4"
+        edges = [qs['q2'], qs['q3'], qs['q4'], qs['q5']]
+        return str(sum(1 for e in edges if value > e))
     else:
         return "-999"
 
@@ -469,7 +540,7 @@ def determine_observ_predict_windows(prrocessed_data):
     return {"obser_max": obser_max}
 
 
-def return_model(path, linear_size, time, has_med=False):
+def return_model(path, linear_size, time, has_med=False, task="classification"):
     model_config = {
         "device": torch.device('cpu'),
         "feat_vocab_size": 490,
@@ -483,7 +554,7 @@ def return_model(path, linear_size, time, has_med=False):
         "linear_size": linear_size,
         "has_med": has_med,
         "rnn_layers": 2,
-        "task": "classification", # "regression"
+        "task": task
     }
     model = EncDec2(model_config)
     model.load_state_dict(torch.load(path, map_location=model_config["device"], weights_only=True))
@@ -493,16 +564,18 @@ def return_model(path, linear_size, time, has_med=False):
 def load_models():
     models = {}
 
+    # NOTE: all five regression checkpoints have the age-6 architecture (decoder input 2688 = 4 yearly
+    # windows), so only models[6][1] can actually run. main.py checks this before calling them.
     models[2] = [return_model(model_folder + 'obsNew_0.tar', [1664, 256], 8),
-                 return_model(model_folder_reg + 'obsNew_0.tar', [2688, 512], 4, has_med=True)]
+                 return_model(model_folder_reg + 'obsNew_0.tar', [2688, 512], 4, has_med=True, task="regression")]
     models[3] = [return_model(model_folder + 'obsNew_1.tar', [1920, 256], 7),
-                 return_model(model_folder_reg + 'obsNew_1.tar', [2688, 512], 4, has_med=True)]
+                 return_model(model_folder_reg + 'obsNew_1.tar', [2688, 512], 4, has_med=True, task="regression")]
     models[4] = [return_model(model_folder + 'obsNew_2.tar', [2176, 256], 6),
-                 return_model(model_folder_reg + 'obsNew_2.tar', [2688, 512], 4, has_med=True)]
+                 return_model(model_folder_reg + 'obsNew_2.tar', [2688, 512], 4, has_med=True, task="regression")]
     models[5] = [return_model(model_folder + 'obsNew_3.tar', [2432, 256], 5),
-                 return_model(model_folder_reg + 'obsNew_3.tar', [2688, 512], 4, has_med=True)]
+                 return_model(model_folder_reg + 'obsNew_3.tar', [2688, 512], 4, has_med=True, task="regression")]
     models[6] = [return_model(model_folder + 'obsNew_4.tar', [2688, 512], 4, has_med=True),
-                 return_model(model_folder_reg + 'obsNew_4.tar', [2688, 512], 4, has_med=True)]
+                 return_model(model_folder_reg + 'obsNew_4.tar', [2688, 512], 4, has_med=True, task="regression")]
 
     return models
 
@@ -610,6 +683,11 @@ def encXY(data):
 def decXY(data):
     dec = data['dec']
 
+    if dec.empty:
+        # Age-2 observation window: no yearly decoder windows (model expects 0 of them).
+        ids_len = len(pd.unique(data['demo']['person_id']))
+        return torch.zeros((ids_len, 0, 1), dtype=torch.long), torch.ones((ids_len, 1))
+
     dec = dec.fillna(0)
     dec = dec.apply(pd.to_numeric)
     del dec['age_dict']
@@ -632,7 +710,7 @@ def decXY(data):
     return dec_feat, mask
 
 
-def inference(data, net, obsrv_max, obs=1, return_list=False):
+def inference(data, net, obsrv_max, obs=1, return_list=False, return_bmi=False):
     net.eval()
 
     enc_feat, enc_len, enc_age, enc_demo = encXY(data)
@@ -658,11 +736,43 @@ def inference(data, net, obsrv_max, obs=1, return_list=False):
         dec_feat_pred = dec_feat_pred[obs_idx]
         enc_feat, enc_len, enc_age, enc_demo = enc_feat[obs_idx], enc_len[obs_idx], enc_age[obs_idx], enc_demo[obs_idx]
 
+    # Regression models share one architecture: the decoder always takes 4 yearly rows (years 3-6).
+    # Years after the child's current age are zero-padded (per the original author).
+    # 1664 = encoder state (512) + attention (512) + demographics (5 * 128); each yearly row adds 256.
+    expected_rows = (net.linear_size[0] - 1664) // 256
+    if net.task == "regression" and dec_feat_pred.shape[1] < expected_rows:
+        pad = torch.zeros((dec_feat_pred.shape[0], expected_rows - dec_feat_pred.shape[1], dec_feat_pred.shape[2]),
+                          dtype=dec_feat_pred.dtype)
+        dec_feat_pred = torch.cat((dec_feat_pred, pad), dim=1)
+
     output, prob, disc_input, logits = net(False, False, enc_feat, enc_len, enc_age, enc_demo, dec_feat_pred)
     ########################################################################
+    
+    # Return numeric BMI predictions from the regression model.
+    if return_bmi:
+        if net.task != "regression":
+            raise ValueError("Expected a regression model")
+
+        bmi_points = []
+
+        # Match the existing three-year prediction horizon.
+        for i in range(len(prob) - 1):
+            value = float(
+                prob[i][:, 1].detach().cpu().reshape(-1)[0].item()
+            )
+
+            if math.isfinite(value):
+                bmi_points.append({
+                    "x": obsrv_max + i + 1,
+                    "y": value
+                })
+
+        return bmi_points
+
     output_class_list = []
     output_prob_list = []
     output_time_list = []
+    output_pct_list = []  # numeric copy of the probabilities, for the UI sentence (UI-014)
     for i in range(0, len(prob) - 1):  # time
         if output[i].data.cpu().numpy()[0] == 0:  ## 0 is for the first patient
             output_class_list.append('No')
@@ -670,11 +780,19 @@ def inference(data, net, obsrv_max, obs=1, return_list=False):
             output_class_list.append('Yes')
 
         chance = format(round(prob[i][:, 1].data.cpu().numpy()[0] * 100, 0))
-        output_prob_list.append(
-            '<div class="w3-container w3-blue w3-round-large" style="width:{}%;padding: 2px; margin: 1px;">{}%</div>'.format(
-                chance, chance))
+        if float(chance) >= 15:
+            output_prob_list.append(
+                '<div class="w3-container w3-blue w3-round-large" style="width:{}%;padding: 2px; margin: 1px;">{}%</div>'.format(
+                    chance, chance))
+        else:
+            # UI-026/027: a short bar can't hold its label, so put the label (dark text) next to the bar.
+            output_prob_list.append(
+                '<div style="display:flex;align-items:center;gap:6px;margin:1px;">'
+                '<div class="w3-blue w3-round-large" style="width:{}%;min-width:4px;height:24px;"></div>'
+                '<span style="color:#1B2A38;">{}%</span></div>'.format(chance, chance))
         # output_prob_list.append(round(prob[i][:, 1].data.cpu().numpy()[0], 2)*100)
         output_time_list.append(obsrv_max + i + 1)
+        output_pct_list.append(float(prob[i][:, 1].data.cpu().numpy()[0]) * 100)
     ########################################################################
     # for i in range(0, len(prob) - 1):  # time
     #     print(prob[i][:, 1].data.cpu().numpy())[0]  # prob of class 1 (obesity) ---- [0] is for the first patient
@@ -694,4 +812,5 @@ def inference(data, net, obsrv_max, obs=1, return_list=False):
         preds = pd.DataFrame({'Age (yrs)': output_time_list, 'Probability of Obesity': output_prob_list}).to_html(
             index=False, justify='left', escape=False).replace('<table border="1" class="dataframe">',
                                                                tbl_config)  # , 'Obesity': output_class_list
-        return {'preds': preds}
+        return {'preds': preds,
+                'probs': [{'age': a, 'percent': round(p, 1)} for a, p in zip(output_time_list, output_pct_list)]}

@@ -3,9 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Early Weight Gain Prediction Tool</title>
+    <!-- Change name to name of project and describing the project -->
+    <title>GrowSmart | Predicted Growth</title>
+    <link rel="icon" href="data:,">
     <script src="https://cdn.jsdelivr.net/npm/fhirclient/build/fhir-client.js"></script>
     <script type="text/javascript" src="js/functions.js"></script>
+    <script type="text/javascript" src="js/resources.js"></script>
     <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
     <script type="text/javascript" src="js/loading-bar.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/css/bootstrap.min.css"/>
@@ -14,9 +17,42 @@
 
     <link href='https://fonts.googleapis.com/css?family=Montserrat' rel='stylesheet'>
     <link rel="stylesheet" type="text/css" href=".\css\loading-bar.css"/>
+
+    <!-- Update the header from previous header style -->
     <style>
+        
+        .header {
+            background-color: #0D3F6B;
+            padding: 18px 24px;
+        }
 
+        .header-content {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
 
+        .header-brand {
+            color: white;
+            font-size: 24px;
+            font-weight: 700;
+        }
+
+        .header h1.header-page-title {
+            color: white;
+            font-size: 24px;
+            font-weight: 600;
+            margin: 0;
+        }
+
+        @media (max-width: 600px) {
+            .header-content {
+                flex-direction: column;
+                gap: 4px;
+            }
+        }
         .collapsible {
             background-color: #0D3F6B;
             color: white;
@@ -221,211 +257,806 @@
             border-radius: 40%;
         }
 
+        
+        /* This fixes the narrow columns and reorganizes the interface to what 
+        the document requires. */
+
+        .growsmart-page {
+            width: 100%;
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 32px 28px 64px;
+        }
+
+        .patient-details {
+            margin-bottom: 28px;
+            text-align: left;
+        }
+
+        .patient-details p {
+            margin-bottom: 6px;
+        }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+            gap: 32px;
+            align-items: start;
+        }
+
+        .dashboard-panel {
+            min-width: 0;
+        }
+
+        .column-heading {
+            color: #0D3F6B;
+            font-size: 22px;
+            font-weight: 700;
+            text-align: left;
+            margin-bottom: 24px;
+        }
+
+        .chart-heading-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .chart-heading-row .chart-heading {
+            margin-bottom: 0;
+        }
+
+        .chart-heading-row #pop3 {
+            margin: 0;
+            line-height: 0;
+        }
+
+        .chart-heading-row #pop3 img {
+            margin: 0;
+            vertical-align: middle;
+        }
+
+        .chart-heading {
+            color: #0D3F6B;
+            font-size: 20px;
+            font-weight: 600;
+            text-align: center;
+            margin-bottom: 12px;
+        }
+
+        /* Make the existing chart responsive */
+        #plot {
+            display: block;
+            width: 100%;
+            max-width: 700px;
+            height: auto;
+            margin: 0 auto 24px;
+        }
+
+        /* Give the existing accordions room to expand */
+        .dashboard-panel .collapsible {
+            width: 100%;
+            padding: 12px 42px 12px 14px;
+            margin-bottom: 4px;
+            border-radius: 5px;
+            text-align: left;
+            font-size: 18px;
+            box-shadow: none;
+        }
+
+        .dashboard-panel .content {
+            padding: 16px;
+            background-color: #FFFFFF;
+        }
+
+        /* Stack columns on smaller screens */
+        @media (max-width: 700px) {
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+                gap: 28px;
+            }
+
+            .growsmart-page {
+                padding: 20px 16px 40px;
+            }
+        }
+
+        /* UI-005: Shaded summary and conversation boxes */
+
+        .info-card {
+            background-color: #EAF2F7;
+            border: 1px solid #D4E3EC;
+            border-radius: 10px;
+            padding: 22px;
+            margin-top: 20px;
+        }
+
+        .card-heading-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+
+        .info-card h3 {
+            color: #0D3F6B;
+            font-size: 20px;
+            font-weight: 700;
+            margin: 0;
+        }
+
+        .info-card h4 {
+            color: #0D3F6B;
+            font-size: 16px;
+            font-weight: 700;
+            margin: 20px 0 8px;
+        }
+
+        .info-card p {
+            color: #243746;
+            font-size: 15px;
+            line-height: 1.7;
+            margin-bottom: 12px;
+        }
+
+        .info-card .placeholder-note {
+            color: #607080;
+            font-size: 12px;
+            margin-top: 14px;
+            margin-bottom: 0;
+        }
+
+        .conversation-card {
+            margin-top: 0;
+            margin-bottom: 24px;
+        }
+
+        .resources-panel > .collapsible {
+            margin-top: 8px;
+        }
+
+        /* UI-018: per-category resource accordions */
+        .resources-heading {
+            color: #0D3F6B;
+            margin: 24px 0 10px;
+        }
+
+        .resource-categories {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .dashboard-panel .resource-toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 0;
+            background-color: #EAF1F8;
+            color: #0D3F6B;
+            border: 1px solid #C9D8E6;
+            border-left: 4px solid #0D3F6B;
+            font-size: 16px;
+        }
+
+        .dashboard-panel .resource-toggle:hover {
+            background-color: #DCE8F3;
+        }
+
+        .dashboard-panel .resource-toggle:focus-visible {
+            outline: 3px solid #1F6FB2;
+            outline-offset: 2px;
+        }
+
+        .resource-toggle img {
+            margin-left: 0;
+            flex-shrink: 0;
+        }
+
+        .dashboard-panel .resource-list {
+            border: 1px solid #C9D8E6;
+            border-top: none;
+            border-radius: 0 0 5px 5px;
+            margin-top: -8px;
+        }
+
+        .resource-list ul {
+            margin: 0;
+            padding-left: 20px;
+        }
+
+        .resource-list li {
+            margin-bottom: 8px;
+        }
+
+        .avs-note {
+            font-size: 13px;
+            color: #34495E;
+            margin: 6px 0 0;
+        }
+
+        /* UI-019 / UI-020: resource entries */
+        .resource-items {
+            list-style: none;
+        }
+
+        .resource-list ul.resource-items {
+            padding-left: 0;
+        }
+
+        .resource-item {
+            padding: 10px 0;
+            border-bottom: 1px solid #E3EAF1;
+        }
+
+        .resource-item:last-child {
+            border-bottom: none;
+        }
+
+        .resource-title {
+            font-weight: 600;
+            color: #1B2A38;
+        }
+
+        .resource-type {
+            display: inline-block;
+            margin-left: 8px;
+            padding: 1px 8px;
+            font-size: 12px;
+            font-weight: 500;
+            color: #34495E;
+            background-color: #EEF2F6;
+            border-radius: 10px;
+            vertical-align: middle;
+        }
+
+        .resource-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin-top: 6px;
+        }
+
+        .resource-btn {
+            display: inline-block;
+            padding: 4px 12px;
+            font-size: 14px;
+            font-family: inherit;
+            line-height: 1.4;
+            color: #0D3F6B;
+            background-color: #FFFFFF;
+            border: 1px solid #0D3F6B;
+            border-radius: 4px;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        .resource-btn:hover {
+            background-color: #EAF1F8;
+        }
+
+        .resource-btn:focus-visible {
+            outline: 3px solid #1F6FB2;
+            outline-offset: 2px;
+        }
+
+        .avs-btn[aria-pressed="true"] {
+            color: #FFFFFF;
+            background-color: #0D3F6B;
+        }
+
+        .resource-alt {
+            border-style: dashed;
+        }
+
+        .link-needed {
+            font-size: 13px;
+            color: #8A5A00;
+            background-color: #FFF4DB;
+            border: 1px solid #F0D9A0;
+            border-radius: 4px;
+            padding: 3px 10px;
+        }
+
+        .avs-summary {
+            margin-top: 12px;
+        }
+
+        /* UI-021: English/Spanish toggle */
+        .language-toggle {
+            display: flex;
+            align-items: center;
+            gap: 0;
+            margin: 0 0 12px;
+        }
+
+        .language-label {
+            font-size: 14px;
+            color: #34495E;
+            margin-right: 10px;
+        }
+
+        .lang-btn {
+            padding: 5px 16px;
+            font-size: 14px;
+            font-family: inherit;
+            color: #0D3F6B;
+            background-color: #FFFFFF;
+            border: 1px solid #0D3F6B;
+            cursor: pointer;
+        }
+
+        .lang-btn:first-of-type {
+            border-radius: 4px 0 0 4px;
+        }
+
+        .lang-btn:last-of-type {
+            border-radius: 0 4px 4px 0;
+            border-left: none;
+        }
+
+        .lang-btn[aria-pressed="true"] {
+            color: #FFFFFF;
+            background-color: #0D3F6B;
+            font-weight: 600;
+        }
+
+        /* Shown on category headers while Spanish is selected */
+        .lang-tag {
+            padding: 1px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #FFFFFF;
+            background-color: #0D3F6B;
+            border-radius: 10px;
+        }
+
+        .lang-btn:focus-visible {
+            outline: 3px solid #1F6FB2;
+            outline-offset: 2px;
+        }
+
+        #avs-selection {
+            font-size: 14px;
+            color: #0D3F6B;
+            margin: 0;
+        }
+        
+        /* UI-007: Interactive growth chart */
+
+        #interactive-chart-wrapper {
+            position: relative;
+            width: 100%;
+            height: 400px;
+            min-height: 400px;
+            margin-bottom: 24px;
+        }
+
+
+        #bmiChart {
+            display: block;
+        }
+
+        @media (max-width: 700px) {
+            #interactive-chart-wrapper {
+                height: 320px;
+            }
+        }
+        #bmi-chart-panel {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+
+        #interactive-chart-wrapper[hidden],
+        #plot[hidden] {
+            display: none !important;
+        }
+
+        .growth-panel .risk-summary {
+            margin-top: 24px;
+        }
+        /* UI-008: BMI and Weight tabs */
+
+        [hidden] {
+            display: none !important;
+        }
+
+        .growth-chart-tabs {
+            display: flex;
+            gap: 6px;
+            border-bottom: 2px solid #D4E3EC;
+            margin: 16px 0 20px;
+        }
+
+        .growth-tab {
+            background: transparent;
+            color: #0D3F6B;
+            border: none;
+            border-bottom: 3px solid transparent;
+            padding: 12px 24px;
+            font-family: "Montserrat", sans-serif;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .growth-tab[aria-selected="true"] {
+            color: #0D3F6B;
+            border-bottom-color: #0D3F6B;
+            background-color: #EAF2F7;
+        }
+
+        .growth-tab:hover {
+            background-color: #F0F4F7;
+        }
+
+        .growth-tab:focus-visible {
+            outline: 2px solid #0D3F6B;
+            outline-offset: 2px;
+        }
+
+        #weight-chart-wrapper {
+            position: relative;
+            width: 100%;
+            height: 430px;
+            margin-bottom: 24px;
+        }
+
+        #weightChart {
+            display: block;
+        }
+
+        #weight-chart-message {
+            color: #607080;
+            padding: 24px 8px;
+            text-align: center;
+        }
+
+        @media (max-width: 700px) {
+            #weight-chart-wrapper {
+                height: 320px;
+            }
+        }
+
+        
+        /* UI-010: Chart explanation */
+
+        .chart-data-explanation {
+            margin-top: 12px;
+            margin-bottom: 20px;
+            padding: 12px 16px;
+            background-color: #F0F4F7;
+            border-radius: 6px;
+        }
+
+        .chart-data-explanation p {
+            font-size: 13px;
+            color: #34495E;
+            line-height: 1.5;
+            margin-bottom: 6px;
+        }
+
+        .chart-data-explanation p:last-child {
+            margin-bottom: 0;
+        }
+
+
+
+        /* ===================== UI-025: spacing and visual hierarchy ===================== */
+
+        /* Patient name and DOB as one clear strip at the top */
+        .patient-details {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 32px;
+            padding: 12px 18px;
+            margin-bottom: 32px;
+            background-color: #FFFFFF;
+            border: 1px solid #D4E3EC;
+            border-radius: 8px;
+        }
+
+        .patient-details p {
+            margin: 0;
+            font-size: 15px;
+        }
+
+        /* All section headings inside a column use the same style, left-aligned */
+        .chart-heading-row {
+            justify-content: flex-start;
+            margin-bottom: 16px;
+        }
+
+        .chart-heading,
+        .resources-heading {
+            color: #0D3F6B;
+            font-size: 20px;
+            font-weight: 700;
+            text-align: left;
+        }
+
+        .resources-heading {
+            margin: 32px 0 12px;
+        }
+
+        /* Room between a card's title and its text */
+        .info-card > h3 {
+            margin-bottom: 12px;
+        }
+
+        .info-card {
+            padding: 24px;
+        }
+
+        .growth-panel .risk-summary {
+            margin-top: 32px;
+        }
+
+        /* Lighter risk table (replaces the heavy black borders) */
+        #result table {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: #FFFFFF;
+            border: 1px solid #C9D8E6;
+        }
+
+        #result th,
+        #result td {
+            border: 1px solid #D4E3EC;
+            padding: 8px 10px;
+            vertical-align: middle;
+        }
+
+        #result thead th {
+            background-color: #0D3F6B;
+            color: #FFFFFF;
+            font-weight: 600;
+        }
+
+        #risk-sentence {
+            margin-top: 16px;
+            font-weight: 600;
+            color: #1B2A38;
+        }
+
+        /* Shown when the record has no risk factors to list */
+        .empty-note {
+            color: #4A5C6D;
+            font-style: italic;
+        }
 
     </style>
 </head>
 <body>
 
-<div class="header" style="text-align: center;">
-    <h1 style="display: inline; border-right: 10em;">Early Weight Gain Prediction Tool</h1>
-</div>
-<div class="container">
+<!-- Change header name / title to something more descriptive of the project -->
+<header class="header">
+    <div class="header-content">
+        <span class="header-brand">GrowSmart</span>
+        <h1 class="header-page-title">Predicted Growth</h1>
+    </div>
+</header>
+<!-- replace margin top with new ui patient details and change div to growsmart-page -->
+<main class="growsmart-page">
 
-    <div style="margin-top: 50px;">
+    <div class="patient-details">
         <p id="name" style="text-align: left;"></p>
         <p id="dob" style="text-align: left;"></p>
 
     </div>
-    <!-- Bottom Divisions -->
-    <div class="bottom">
+    <!-- replace bottom with new ui implementations -->
+    <div class="dashboard-grid">
 
-        <div style="margin-left: 0; padding-left: 0; width: 500px">
-            <h2 style="display: inline-block;">Growth Over Time</h2>
+        <!-- replace with new dashboard panels -->
+        <section class="dashboard-panel growth-panel">
+            <!-- new column heading -->
+            <h2 class="column-heading">
+                Predicted Growth and Interpretation
+            </h2>
 
-            <p id="pop3" style="margin-left: 0; padding-left: 0;display: inline-block;"></p>
-            <img id="plot" alt="Growth" width="450">
-            <br>
-            <!--            <button type="button" id="introbutton">Switch to weight curve</button>-->
-            <br>
-
-        </div>
-        <div>
-
-
-            <button type="button" class="collapsible" style="display: inline-block;">
-                <span>What do these results mean?</span>
-                <span class="plus-minus">+</span>
-            </button>
-            <div class="content">
-                <ul>
-                    <li>As part of every well child check, we like to see how a child is growing and talk about healthy
-                        behaviors.
-                    </li>
-                    <li>Experts say that for most children maintaining a BMI (weight for height) less than the 95th
-                        percentile is important to
-                        avoiding
-                        health risks like diabetes and heart disease.
-                    </li>
-                    <!--                    <li><b>Truman</b> is currently at a <b>healthy weight</b>, but his <b>rate of weight gain is-->
-                    <!--                        faster</b> than we would expect.-->
-                    <!--                    </li>-->
-                    <!--                    <li>He has a <b>1 in 2</b> chance of developing an unhealthy weight by the <b> age of 7</b>.-->
-                    <!--                    </li>-->
-
-                    <li>Healthy lifestyle changes can help your child maintain a healthy weight and we have some
-                        great resources to share!
-                    </li>
-                </ul>
-
-                <p id="result" style="margin-top: 0;"></p>
-
+            <!-- UI-026: heading and info icon on one line -->
+            <div class="chart-heading-row">
+                <h3 class="chart-heading">Growth Over Time</h3>
+                <p id="pop3" style="margin-left: 0; padding-left: 0;display: inline-block;"></p>
             </div>
-            <button type="button" class="collapsible" style="display: inline-block;">
-                <span>Risk Factors</span>
-                <a href="./popup2.html" target="_blank">
-                    <img src="assets/icon/infow.png" alt="Button Image" height="25px"
-                         style="margin-bottom: 4px; margin-left: 10px">
-                </a>
-                <span class="plus-minus">+</span>
-            </button>
-            <!--            <button type="button" class="collapsible" style="display: inline-block;">Risk Factors +-</button>-->
-            <div class="content">
+            <!-- new chart image -->
+            
 
-                <!--                <h2 style="margin-bottom: 15px; margin-top: 30px;display: inline-block;"></h2>-->
-                <!--            <button id="popup2" type="button" class="button button5">i</button>-->
-                <p> Based on electronic health record data, rate of weight gain is impacting Truman’s risk. Other
-                    factors
-                    are:</p>
-                <p id="risk"></p>
-                <br>
+            <!-- UI-008/007: BMI and Weight Tabs -->
+            <div class="growth-chart-tabs" role="tablist"
+                aria-label="Growth chart selection">
 
+                <button id="bmi-tab" class="growth-tab"
+                        type="button" role="tab"
+                        aria-selected="true"
+                        aria-controls="bmi-chart-panel">
+                    BMI
+                </button>
+
+                <button id="weight-tab" class="growth-tab"
+                        type="button" role="tab"
+                        aria-selected="false"
+                        aria-controls="weight-chart-panel">
+                    Weight
+                </button>
             </div>
-            <button type="button" class="collapsible" style="display: inline-block;">
-                <span>Healthy Lifestyle Resources</span>
-                <span class="plus-minus">+</span>
-            </button>
-            <div class="content">
-                <!--                <h2 style="margin-bottom: 15px;">Healthy Lifestyle Resources</h2>-->
-                <img src="assets/icon/diet.png" width="22" style="margin: 1px; display: inline; float: left;">
-                <h4 style="font-weight: bold">Healthy Eating</h4>
-                <ul>
-                    <li>Video: Healthy Recipes
-                        <a href="https://www.youtube.com/playlist?list=PLIkgAHHJ_KGh5lSIjzO1UJdZBEfbMZC2V">[YouTube
-                            (EN)]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLIkgAHHJ_KGh5lSIjzO1UJdZBEfbMZC2V">[Add to
-                            AVS]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLIkgAHHJ_KGh5lSIjzO1UJdZBEfbMZC2V"
-                           target="_blank">[Open]</a>
 
-                    </li>
-                    <li>Website: Nutrition Tips
-                        <a href="https://healthychildren.org/English/healthy-living/nutrition/Pages/default.aspx">[EN -
-                            add to AVS]</a>
+            <!-- BMI Tab -->
+            <div id="bmi-chart-panel"
+                role="tabpanel"
+                aria-labelledby="bmi-tab">
 
-                        <a href="https://healthychildren.org/spanish/healthy-living/nutrition/paginas/default.aspx">[SP
-                            - add to AVS]</a>
-                        <a href="https://healthychildren.org/English/healthy-living/nutrition/Pages/default.aspx"
-                           target="_blank">[Open]</a>
-                    </li>
-                    <li>Handout: Healthy Kitchen
-                        <a href="assets/Healthy%20Kitchen%20FINAL%2010.12.21.pdf">[EN - add to AVS]</a>
-                        <a href="assets/spanish/Healthy%20Kitchen%20FINAL%20SPANISH%2010.12.21.pdf">[SP - add to
-                            AVS]</a>
-                        <a href="assets/Healthy%20Kitchen%20FINAL%2010.12.21.pdf" target="_blank">[Open]</a>
+                <!-- Keep existing interactive BMI chart -->
+                <div id="interactive-chart-wrapper" hidden>
+                    <canvas id="bmiChart"
+                            role="img"
+                            aria-label="Interactive BMI-for-age growth chart">
+                    </canvas>
+                </div>
 
-                    </li>
-                    <li>Handout: MyPlate
-                        <a href="assets/J9046_Healthy_Plate_Tearpads_PRINT-FIN.pdf">[EN - add to AVS]</a>
-                        <a href="assets/spanish/J9043_Spanish_Healthy_Plate_Tearpad-FIN-1.pdf">[SP - add to AVS]</a>
-                        <a href="assets/J9046_Healthy_Plate_Tearpads_PRINT-FIN.pdf" target="_blank">[Open]</a>
+                <!-- Keep original PNG fallback -->
+                <img id="plot" alt="Patient growth chart">
+            </div>
 
-                    </li>
-                </ul>
-                <img src="assets/icon/behaviour.png" width="20" style="margin: 1px; display: inline; float: left;">
-                <h4 style="font-weight: bold">Mood and Behavior</h4>
-                <ul>
-                    <li>Website: Your Child’s Sleep
+            <!-- Weight Tab -->
+            <div id="weight-chart-panel"
+                role="tabpanel"
+                aria-labelledby="weight-tab"
+                hidden>
 
-                        <a href="https://kidshealth.org/en/parents/general/sleep">[EN - add to AVS]</a>
-                        <a href="https://kidshealth.org/es/parents/general/sleep">[SP - add to AVS]</a>
-                        <a href="https://kidshealth.org/en/parents/general/sleep" target="_blank">[Open]</a>
+                <div id="weight-chart-wrapper" hidden>
+                    <canvas id="weightChart"
+                            role="img"
+                            aria-label="Recorded weight over time">
+                    </canvas>
+                </div>
 
-                    </li>
-                    <li>Website: Your Child’s Feelings
-                        <a href="https://kidshealth.org/en/kids/feeling/">[EN - add to AVS]</a>
-                        <a href="https://kidshealth.org/es/kids/feeling/">[SP - add to AVS]</a>
-                        <a href="https://kidshealth.org/en/kids/feeling/" target="_blank">[Open]</a>
-                    </li>
-                    <li>Handout: Mealtime Problems
-                        <a href="assets/Mealtime%20Problems%20English%204.1.22.pdf">[EN - add to AVS]</a>
-                        <a href="assets/spanish/Mealtime%20Problems%20Spanish%204.1.22.pdf">[SP - add to AVS]</a>
-                        <a href="assets/Mealtime%20Problems%20English%204.1.22.pdf" target="_blank">[Print]</a>
-                    </li>
-
-                </ul>
-                <img src="assets/icon/triangle.png" width="25"
-                     style="margin: 1px; display: inline; float: left; color: #0D3F6B">
-                <h4 style="font-weight: bold">Being Active</h4>
-                <ul>
-                    <li>Video playlist: Fitness Videos for your Child
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT">[YouTube
-                            (EN)]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT">[Add to
-                            AVS]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT"
-                           target="_blank">[Open]</a>
-
-
-                    </li>
-                    <li>Website: Helping Your Child Stay Fit
-                        <a href="https://kidshealth.org/en/kids/center/fitness-nutrition-center.html#catfit">[EN- add to
-                            AVS]</a>
-                        <a href="https://kidshealth.org/es/kids/stay-healthy/#catfit">[SP- add to AVS]</a>
-                        <a href="https://kidshealth.org/en/kids/center/fitness-nutrition-center.html#catfit"
-                           target="_blank">[Open]</a>
-
-                    </li>
-                    <li>Handout: Strength and Movement Activities to Try at Home
-                        <a href="assets/J8901_Enterprise_App_Dashboard_Exercise_Handout_Rebrand_V1.pdf">[EN- add to
-                            AVS]</a>
-                        <a href="assets/spanish/J8946_Enterprise_Spanish_App_Dashboard_Exercise_Handout-FINAL_5.24.22.pdf">[SP-
-                            add to AVS]</a>
-                        <a href="assets/J8901_Enterprise_App_Dashboard_Exercise_Handout_Rebrand_V1.pdf" target="_blank">[Open]</a>
-                    </li>
-                </ul>
-
-
-                <img src="assets/icon/comm.png" width="25" style="margin: 1px; display: inline; float: left;">
-                <h4 style="font-weight: bold">Community Resources</h4>
-
-                <ul>
-                    <li>Website: Women Infants and Childrens program
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT">[EN – add to
-                            AVS]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT">[SP – add to
-                            AVS]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT"
-                           target="_blank">[Open]</a>
-
-                    </li>
-                    <li>Website: 211
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT">[EN – add to
-                            AVS]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT">[SP – add to
-                            AVS]</a>
-                        <a href="https://www.youtube.com/playlist?list=PLuYahBGAEaoe-_nkeg1t7QwPTDi5wv9tT"
-                           target="_blank">[Open]</a>
-
-                    </li>
-                </ul>
-                <p align="left" style="margin-left: 10px">AVS= After visit summary/patient instructions</p>
+                <p id="weight-chart-message">
+                    Loading weight measurements...
+                </p>
             </div>
 
 
-        </div>
+            
+            
+            <!-- UI-005: Growth Risk Summary -->
+            <div class="info-card risk-summary">
+
+                <div class="card-heading-row">
+                    <h3>Growth Risk Summary</h3>
+
+                    <a href="./popup2.html"
+                    target="_blank"
+                    aria-label="More information about risk factors">
+                        <img src="assets/icon/infow.png"
+                            alt="Risk factor information"
+                            height="25">
+                    </a>
+                </div>
+
+                <p><strong>Predicted outcome</strong></p>
+
+                <!-- Existing prediction result -->
+                <p id="result">
+                    Prediction will appear when patient data is loaded.
+                </p>
+
+                <!-- UI-014: "1 in X chance ... by age Y" sentence, filled in by functions.js -->
+                <p id="risk-sentence" hidden></p>
+
+                <h4>Risk Factors</h4>
+
+                <!-- Existing EHR-based risk factors -->
+                <p id="risk">
+                    Risk factors will appear when patient data is loaded.
+                </p>
+
+            </div>
+
+            </section> <!-- End of left column -->
+
+            <section class="dashboard-panel resources-panel">
+
+                <h2 class="column-heading">
+                    Conversation and Resources
+                </h2>
+
+
+                
+                <!-- UI-005: Conversation Starter -->
+                <div class="info-card conversation-card">
+
+                    <h3>Conversation Starter</h3>
+
+                    <p id="conversation-script">
+                        [First name] is growing well.
+                        [Her/his] recent growth patterns suggest that
+                        [she/he] [may be gaining weight faster than
+                        expected / slower than expected / as expected].
+
+                        Can we talk about some healthy routines that
+                        may support [her/his] growth?
+                    </p>
+
+                    <p class="placeholder-note">
+                        Draft template only. Patient-specific wording
+                        will be connected in a later task.
+                    </p>
+
+                </div>
+
+
+
+            <!-- UI-018: each resource category expands on its own -->
+            <h3 class="resources-heading">Healthy Lifestyle Resources</h3>
+
+            <!-- UI-021: language for the resource links below -->
+            <div class="language-toggle" role="group" aria-label="Resource language">
+                <span class="language-label">Language</span>
+                <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">English</button>
+                <button type="button" class="lang-btn" data-lang="es" aria-pressed="false">Spanish</button>
+            </div>
+            <div class="resource-categories">
+
+                <button type="button" class="collapsible resource-toggle"
+                        aria-expanded="false" aria-controls="res-healthy-eating">
+                    <img src="assets/icon/diet.png" alt="" width="22" height="22">
+                    <span>Healthy Eating</span>
+                    <span class="plus-minus" aria-hidden="true">+</span>
+                </button>
+                <div class="content resource-list" id="res-healthy-eating">
+                    <ul class="resource-items" data-category="Healthy Eating"></ul>
+                </div>
+
+                <button type="button" class="collapsible resource-toggle"
+                        aria-expanded="false" aria-controls="res-mood-and-behavior">
+                    <img src="assets/icon/behaviour.png" alt="" width="22" height="22">
+                    <span>Mood and Behavior</span>
+                    <span class="plus-minus" aria-hidden="true">+</span>
+                </button>
+                <div class="content resource-list" id="res-mood-and-behavior">
+                    <ul class="resource-items" data-category="Mood and Behavior"></ul>
+                </div>
+
+                <button type="button" class="collapsible resource-toggle"
+                        aria-expanded="false" aria-controls="res-being-active">
+                    <img src="assets/icon/triangle.png" alt="" width="22" height="22">
+                    <span>Being Active</span>
+                    <span class="plus-minus" aria-hidden="true">+</span>
+                </button>
+                <div class="content resource-list" id="res-being-active">
+                    <ul class="resource-items" data-category="Being Active"></ul>
+                </div>
+
+                <button type="button" class="collapsible resource-toggle"
+                        aria-expanded="false" aria-controls="res-community-resources">
+                    <img src="assets/icon/comm.png" alt="" width="22" height="22">
+                    <span>Community Resources</span>
+                    <span class="plus-minus" aria-hidden="true">+</span>
+                </button>
+                <div class="content resource-list" id="res-community-resources">
+                    <ul class="resource-items" data-category="Community Resources"></ul>
+                </div>
+            </div>
+            <!-- UI-020: "Add to AVS" is a local prototype only -->
+            <div class="avs-summary">
+                <p id="avs-selection" aria-live="polite">No resources marked for the after-visit summary.</p>
+                <p class="avs-note">
+                    AVS = after-visit summary/patient instructions.
+                    <strong>Prototype:</strong> marking a resource here does not add it to the patient's AVS in Epic.
+                </p>
+            </div>
+
+
+        </section>
 
     </div>
-</div>
+</main>
 <div hidden>
     <p id="conds"></p>
     <p id="obsrvs"></p>
@@ -442,13 +1073,11 @@
             this.classList.toggle("active");
             var content = this.nextElementSibling;
             var plusMinus = this.querySelector(".plus-minus"); // Access the plus-minus span
-            if (content.style.display === "block") {
-                content.style.display = "none";
-                plusMinus.textContent = '+'; // Set text to +
-            } else {
-                content.style.display = "block";
-                plusMinus.textContent = '-'; // Set text to -
-            }
+            var opening = content.style.display !== "block";
+            content.style.display = opening ? "block" : "none";
+            if (plusMinus) plusMinus.textContent = opening ? '-' : '+';
+            // UI-018: tell screen readers whether this section is open
+            this.setAttribute("aria-expanded", opening ? "true" : "false");
         });
     }
 
@@ -518,6 +1147,9 @@
                         }
                         anthropometic = await communicate_server(data);
                         get_server_response(anthropometic);
+
+                        // UI-008: Prepare the recorded Weight chart
+                        prepareWeightMeasurements(pt, obsrv);
 
                         //
                         // anthropometic = await communicate_server({t: "test"});

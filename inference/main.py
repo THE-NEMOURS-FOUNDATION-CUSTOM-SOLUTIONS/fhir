@@ -2,8 +2,8 @@
 import os
 from flask import Flask, jsonify, request
 from flask_cors import CORS, cross_origin
-
-from bmi_chart import plot_bmi_percentiles
+# for new bmi chart ui-007
+from bmi_chart import plot_bmi_percentiles, get_interactive_bmi_data, percentile_to_bmi
 from util import *
 
 DEBUG = config["DEBUG"]
@@ -3108,33 +3108,100 @@ def index():
     prrocessed_data = process_input(data, map_dict)
     prrocessed_data = map_concept_codes(prrocessed_data, map_dict)
     obser_pred_wins = determine_observ_predict_windows(prrocessed_data)  # Determine observation and prediction windows
+    print("\n===== GROWSMART DIAGNOSTICS =====")
+    print("Patient DOB:", prrocessed_data["patient"].birthDate.date)
+    print("Selected model age:", obser_pred_wins["obser_max"])
+    print("Available model ages:", list(models.keys()))
+    print("Model found:", obser_pred_wins["obser_max"] in models)
+    print("================================\n")
     represantation_data = extract_representations(prrocessed_data, map_dict, obser_pred_wins)
 
-    net = models.get(obser_pred_wins["obser_max"], None)[0]
-    net_reg = models.get(obser_pred_wins["obser_max"], None)[1]
+    net, net_reg = models.get(obser_pred_wins["obser_max"], (None, None))
+    reg_data = []
     if net is None:
         inference_data = {'preds': "No model available to predict for patients at this age."}
     else:
-        # reg_data = inference(represantation_data, net_reg, obser_pred_wins["obser_max"])
-        inference_data = inference(represantation_data, net, obser_pred_wins["obser_max"])
+
+        # Classification: future obesity probabilities
+        inference_data = inference(
+            represantation_data,
+            net,
+            obser_pred_wins["obser_max"]
+        )
+
+        # Regression: future BMI predictions (experimental).
+        # The regression checkpoints only accept the age-6 input shape, and a failure here
+        # must not take down the classification result.
+        try:
+            reg_data = inference(
+                represantation_data,
+                net_reg,
+                obser_pred_wins["obser_max"],
+                return_bmi=True
+            )
+        except RuntimeError as exc:
+            print("Regression model skipped for age", obser_pred_wins["obser_max"], "->", exc)
+
+        print("REGRESSION BMI PREDICTIONS:", reg_data)
+
 
     anthropometric_data = extract_anthropometric_data(prrocessed_data, obser_pred_wins["obser_max"]) # BMI during the ages
     ehr_history = extract_ehr_history(prrocessed_data, obser_pred_wins["obser_max"] * 12)
     age_l = [x / 12 for x in anthropometric_data['bmi_x']]
+    print("\n===== BMI DIAGNOSTICS =====")
+    print("Patient:", data['patient']['name'][0]['given'][0])
+    print("BMI ages (years):", age_l)
+    print("BMI values:", anthropometric_data['bmi_y'])
+    print("===========================\n")
     # print(age_l, anthropometric_data['bmi_y'])
-    buf = plot_bmi_percentiles(age_l, anthropometric_data['bmi_y'], sex=1)
+    print("\n===== REGRESSION MODEL DEBUG =====")
+    print("Model task:", net_reg.task if net_reg is not None else None)
+    print("Model age:", obser_pred_wins["obser_max"])
+    print("Regression output:", reg_data)
+    print("==================================\n")
+    # CDC growth tables: 1 = male, 2 = female.
+    sex_code = 2 if (data['patient'].get('gender') or '').lower() == 'female' else 1
+
+    # The regression output is treated as a BMI percentile (per the original author; not yet confirmed
+    # against the training code) and converted to BMI with the CDC L/M/S values so it can be plotted.
+    predicted_points = []
+    for point in reg_data:
+        pct = min(max(point["y"], 0.0), 100.0)
+        # The CDC L/M/S formula is unreliable above the 97th percentile (it gives BMI 43 for the 99.9th at age 7),
+        # so plot anything above the 97th on the 97th curve and flag it.
+        above_97 = pct > 97.0
+        predicted_points.append({
+            "x": point["x"],
+            "y": round(percentile_to_bmi(point["x"], min(pct, 97.0), sex_code), 1),
+            "percentile": round(pct, 1),
+            "above_97th": above_97
+            # No risk_level: the green/yellow/red thresholds are not approved yet (checklist UI-011 / D-05).
+        })
+
+    buf = plot_bmi_percentiles(age_l, anthropometric_data['bmi_y'], sex=sex_code)
 
     response_dict = {}
     # print(data['patient']['name'][0])
     pop3 = '''<a href="./popup3.html?name='''+data['patient']['name'][0]['given'][0]+'''" target="_blank">
-            <img src="assets/icon/info.png" alt="Button Image" height="25px"
-            style="margin-bottom: 10px; margin-left: 10px;">
+            <img src="assets/icon/info.png" alt="About this growth chart" height="25px">
     </a>'''
     response_dict['img' ] = buf
+    # for ui-007 for values on graphs
+    # Curves use the patient's sex (CDC coding: 1 = male, 2 = female).
+    response_dict['chart_data'] = get_interactive_bmi_data(
+        age_l,
+        anthropometric_data['bmi_y'],
+        sex=sex_code,
+        predicted=predicted_points
+    )
     response_dict['pop3'] = pop3
     response_dict['name'] = "<b>Name: </b>"+ data['patient']['name'][0]['given'][0] + " " + data['patient']['name'][0]['family']
     response_dict['dob'] = "<b>DOB: </b>" + data['patient']['birthDate']
     response_dict['result'] = inference_data['preds']
+    # UI-014: numeric probabilities and first name, so the page can build the '1 in X chance' sentence.
+    response_dict['risk_predictions'] = inference_data.get('probs', [])
+    response_dict['first_name'] = data['patient']['name'][0]['given'][0]
+    response_dict['model_age'] = obser_pred_wins["obser_max"]
     response_dict['risk'] = ehr_history['moc_data']
     #########################################################################
     return jsonify(response_dict)

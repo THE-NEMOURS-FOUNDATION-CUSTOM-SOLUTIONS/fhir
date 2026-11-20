@@ -2,9 +2,11 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from flask import Flask, jsonify
 import io
+#used for ui-007
+import math
 import base64
 
-from inference.config import config
+from config import config
 
 
 def plot_bmi_percentiles(age_list,bmi_list, sex):
@@ -34,7 +36,7 @@ def plot_bmi_percentiles(age_list,bmi_list, sex):
         plt.plot(filtered_data['Age'], filtered_data[percentile], label=percentile)
 
         x_last = age_range[1]
-        y_last = filtered_data[percentile][len(filtered_data[percentile])-1]
+        y_last = filtered_data[percentile].iloc[-1]
         plt.annotate(percentile[1:]+"%", xy=(x_last, y_last), xytext=(x_last+0.1, y_last-0.15),
                      fontsize=10, color='black', ha='left')
 
@@ -55,6 +57,82 @@ def plot_bmi_percentiles(age_list,bmi_list, sex):
     buf.seek(0)
     image_base64 = base64.b64encode(buf.getvalue()).decode('utf8')
     return image_base64
+
+#for ui-007 for values on graphs
+def percentile_to_bmi(age_years, percentile, sex):
+    """
+    Convert a BMI-for-age percentile to BMI (kg/m2) with the CDC L/M/S values in data/bmip.csv.
+    sex follows the CDC file: 1 = male, 2 = female.
+    """
+    from scipy.stats import norm
+
+    path = "./data/bmip.csv" if config["DEBUG"] else "/var/www/nemours-fhir-obesity/inference/data/bmip.csv"
+    lms = pd.read_csv(path)
+    lms = lms[lms["Sex"] == sex]
+    row = lms.iloc[(lms["Agemos"] - age_years * 12.0).abs().argmin()]
+    # Keep away from 0 and 100, where the z-score is infinite.
+    z = norm.ppf(min(max(float(percentile), 0.1), 99.9) / 100.0)
+    L, M, S = float(row["L"]), float(row["M"]), float(row["S"])
+    if abs(L) < 1e-9:
+        return M * math.exp(S * z)
+    return M * (1.0 + L * S * z) ** (1.0 / L)
+
+
+def get_interactive_bmi_data(age_list, bmi_list, sex, predicted=None):
+    """
+    Return numeric BMI reference curves and recorded
+    BMI measurements for an interactive frontend chart.
+    """
+
+    if config["DEBUG"]:
+        path = "./data/bmip.csv"
+    else:
+        path = "/var/www/nemours-fhir-obesity/inference/data/bmip.csv"
+
+    bmi_data = pd.read_csv(path)
+    bmi_data["Age"] = bmi_data["Agemos"] / 12.0
+
+    bmi_data = bmi_data[
+        (bmi_data["Sex"] == sex) &
+        (bmi_data["Age"] >= 2) &
+        (bmi_data["Age"] <= 10)
+    ].sort_values("Age")
+
+    percentiles = [
+        "P5", "P10", "P25", "P50", "P75",
+        "P85", "P90", "P95", "P97"
+    ]
+
+    curves = {}
+
+    for percentile in percentiles:
+        curves[percentile] = [
+            {"x": float(age), "y": float(value)}
+            for age, value in zip(
+                bmi_data["Age"],
+                bmi_data[percentile]
+            )
+            if pd.notna(age) and pd.notna(value)
+        ]
+
+    observed = []
+
+    for age, bmi in zip(age_list, bmi_list):
+        try:
+            x = float(age)
+            y = float(bmi)
+        except (TypeError, ValueError):
+            continue
+
+        if math.isfinite(x) and math.isfinite(y):
+            observed.append({"x": x, "y": y})
+
+    return {
+        "percentiles": curves,
+        "observed": observed,
+        "predicted": predicted or []
+    }
+
 
 if __name__ == '__main__':
     al = [2.75, 4.1, 5, 6, 7]
