@@ -9,7 +9,17 @@ WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 CERT = os.path.join(WEB_DIR, "key", "cert.pem")
 KEY = os.path.join(WEB_DIR, "key", "key.pem")
 
-handler = partial(SimpleHTTPRequestHandler, directory=WEB_DIR)
+class NoCacheHandler(SimpleHTTPRequestHandler):
+    """Tell browsers not to cache, so they always load the current page and scripts during development
+    (a cached old functions.js with a new index.html stops the page from loading)."""
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store, must-revalidate")
+        self.send_header("Expires", "0")
+        super().end_headers()
+
+
+handler = partial(NoCacheHandler, directory=WEB_DIR)
 
 
 # Threading: browsers hold several connections open; a single-threaded server stalls behind an idle one.

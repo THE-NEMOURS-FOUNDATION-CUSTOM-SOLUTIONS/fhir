@@ -303,6 +303,59 @@ function get_obsrvs() {
 }
 
 
+/* Payer for the model (Nov 2026): the patient's insurance from FHIR Coverage, or, if there is none,
+   the insurer named on their claims (ExplanationOfBenefit). Returns a short list of
+   {source, text, date}; an empty list if nothing is found or the server doesn't support it.
+   The backend maps the most recent one to public / private / not recorded. */
+function get_coverage() {
+    return FHIR.oauth2.ready().then(function (client) {
+        const id = client.patient.id;
+        const entries = function (bundle) {
+            return (bundle && bundle.entry) ? bundle.entry : [];
+        };
+
+        const fromCoverage = client.request("/Coverage?patient=" + id)
+            .then(function (bundle) {
+                return entries(bundle).map(function (e) {
+                    const r = e.resource || {};
+                    const names = (r.payor || []).map(function (p) { return p.display || ""; });
+                    (r["class"] || []).forEach(function (c) { names.push(c.name || ""); });
+                    if (r.type) {
+                        names.push(r.type.text || ((r.type.coding || [])[0] || {}).display || "");
+                    }
+                    return {
+                        source: "Coverage",
+                        text: names.filter(Boolean).join(" | "),
+                        date: (r.period && r.period.start) || ""
+                    };
+                });
+            })
+            .catch(function () { return []; });
+
+        return fromCoverage.then(function (coverage) {
+            if (coverage.some(function (c) { return c.text; })) {
+                return coverage;
+            }
+            return client.request("/ExplanationOfBenefit?patient=" + id + "&_elements=insurance,billablePeriod&_count=100")
+                .then(function (bundle) {
+                    return entries(bundle).map(function (e) {
+                        const r = e.resource || {};
+                        const names = (r.insurance || []).map(function (i) {
+                            return (i.coverage && i.coverage.display) || "";
+                        });
+                        return {
+                            source: "ExplanationOfBenefit",
+                            text: names.filter(Boolean).join(" | "),
+                            date: (r.billablePeriod && r.billablePeriod.start) || ""
+                        };
+                    });
+                })
+                .catch(function () { return []; });
+        });
+    }).catch(function () { return []; });
+}
+
+
 function get_server_response(data) {
     data = JSON.parse(data);
 

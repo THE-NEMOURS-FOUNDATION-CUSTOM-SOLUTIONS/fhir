@@ -147,12 +147,24 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=3000)
     ap.add_argument("--profile", choices=["fixture", *PROFILES], default="fixture",
                     help="fixture = project's synthetic patient; p50/p97/rising = generated growth profile")
+    ap.add_argument("--payer", choices=["none", "public", "private"], default="none",
+                    help="insurance record to serve: none (no Coverage), public (Medicaid) or private (commercial)")
     args = ap.parse_args()
 
     if args.profile == "fixture":
         PATIENT, RESOURCES = load_data(args.age)
     else:
         PATIENT, RESOURCES = load_profile(args.age, args.profile)
+    # Insurance (Coverage) for the model's payer input
+    payor = {"public": ("Delaware Medicaid", "Medicaid"), "private": ("Blue Cross Blue Shield", "Health Insurance Plan")}
+    RESOURCES["Coverage"] = [] if args.payer == "none" else [{
+        "resourceType": "Coverage", "id": "coverage-1", "status": "active",
+        "type": {"text": payor[args.payer][1]},
+        "payor": [{"display": payor[args.payer][0]}],
+        "beneficiary": {"reference": f"Patient/{PATIENT['id']}"},
+        "period": {"start": PATIENT["birthDate"]},
+    }]
+    RESOURCES["ExplanationOfBenefit"] = []
     print(f"Mock FHIR server on http://localhost:{args.port}")
     print(f"Patient/{PATIENT['id']}  DOB {PATIENT['birthDate']}  "
           + ", ".join(f"{k}: {len(v)}" for k, v in RESOURCES.items()))

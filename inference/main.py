@@ -3201,6 +3201,9 @@ def index():
     # UI-014: numeric probabilities and first name, so the page can build the '1 in X chance' sentence.
     response_dict['risk_predictions'] = inference_data.get('probs', [])
     response_dict['first_name'] = data['patient']['name'][0]['given'][0]
+    # Which payer category the model used, and the insurance text it came from (for checking)
+    payer_category, payer_source = payer_from_coverage(prrocessed_data.get('coverage'))
+    response_dict['payer'] = {'category': payer_category, 'source': payer_source}
     response_dict['model_age'] = obser_pred_wins["obser_max"]
     response_dict['risk'] = ehr_history['moc_data']
     #########################################################################

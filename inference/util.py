@@ -7,6 +7,7 @@ from config import config
 warnings.simplefilter(action='ignore', category=FutureWarning)
 import pickle
 import math
+import re
 from model import EncDec2
 from fhirclient.models.condition import Condition
 from fhirclient.models.medicationrequest import MedicationRequest
@@ -31,28 +32,78 @@ else:
     model_folder = "/var/www/nemours-fhir-obesity/inference/saved_models/"
 
 
+# Under-2 growth features (BMIp_Change_*), rebuilt to match training (Nov 2026).
+# Training (Mehak Gupta, ObesityPrediction/cohort_selection_2.ipynb and the paper's supplementary Section B.4):
+#   weight-for-length percentile per window -> % change between consecutive windows -> pd.qcut bins.
+# Bin edges below are the qcut edges Mehak printed from her notebook. She printed 4 unlabeled sets; they are
+# taken in order as the 6, 9, 12 and 18-month columns (the 3-month column has no earlier value to change from).
+WFL_CHANGE_EDGES = {
+    6: [-0.97, -0.16666667, 0.0, 0.5, 32.33333333],
+    9: [-0.97, -0.07216495, 0.0, 0.2, 32.33333333],
+    12: [-0.97, -0.16666667, 0.0, 0.05555556, 32.33333333],
+    18: [-0.97, -0.07216495, 0.0, 32.33333333],
+}
+WFL_WINDOWS = [3, 6, 9, 12, 18, 24]  # percentile at t = latest measurement in (previous t, t] months
+_WFL_LMS = {}
+
+
+def wfl_percentile(length_cm, weight_kg, sex):
+    """WHO weight-for-length percentile (0-100) from the L/M/S values in data/wfl_b.csv / wfl_g.csv."""
+    from scipy.stats import norm
+    key = 'b' if str(sex).lower().startswith('m') else 'g'
+    if key not in _WFL_LMS:
+        _WFL_LMS[key] = pd.read_csv(data_folder + f"wfl_{key}.csv")
+    lms = _WFL_LMS[key]
+    if not (lms['Length'].min() <= length_cm <= lms['Length'].max()):
+        return float('nan')
+    row = lms.iloc[(lms['Length'] - length_cm).abs().argmin()]
+    L, M, S = float(row['L']), float(row['M']), float(row['S'])
+    z = math.log(weight_kg / M) / S if abs(L) < 1e-9 else ((weight_kg / M) ** L - 1) / (L * S)
+    return float(norm.cdf(z) * 100)
+
+
+def _qcut_bin(value, edges):
+    """Bin like pd.qcut(labels=False): (e0, e1] -> 0, (e1, e2] -> 1, ...; values outside the range go to the end bins."""
+    return sum(1 for e in edges[1:-1] if value > e)
+
+
 def calculate_wfl_stage(height, weight, map_dict, sex):
-    ih = height.sort_values(by=['age_dict'])  # interpolate(height)  # interpolate height
-    iw = weight.sort_values(by=['age_dict'])  # interpolate(weight)  # interpolate weight
+    ih = height.sort_values(by=['age'])
+    iw = weight.sort_values(by=['age'])
+
+    # 1) weight-for-length percentile per window (latest weight in the window, latest height up to then)
+    pct = {}
+    prev = 0
+    for t in WFL_WINDOWS:
+        w = iw[(iw['age'] > prev) & (iw['age'] <= t)]
+        h = ih[ih['age'] <= t]
+        pct[t] = wfl_percentile(float(h['value'].iloc[-1]), float(w['value'].iloc[-1]), sex) if len(w) and len(h) else float('nan')
+        prev = t
+    # 2) fill gaps like the notebook: zeros -> missing, then backward fill, then forward fill
+    series = pd.Series(pct).replace(0, float('nan')).bfill().ffill()
 
     stage_list = []
-    t_list = [6, 9, 12, 18, 24]
-    for t in t_list:
-        hv = ih[ih['age_dict'] <= t]['value']
-        wv = iw[iw['age_dict'] <= t]['value']
-        if len(hv) & len(wv):
-            hv = hv.iloc[-1]
-            wv = wv.iloc[-1]
-
-            bmi_stage, stage_dict = calc_bmip({'height': hv, 'weight': wv, 'sex': sex, 'age': t}, map_dict)
-            if t != 24:
-                stage_list.append(stage_dict)
-            else:
-                stage_list.append(bmi_stage)
+    for t in [6, 9, 12, 18]:
+        i = WFL_WINDOWS.index(t)
+        before, now = series[WFL_WINDOWS[i - 1]], series[t]
+        if pd.notna(before) and pd.notna(now) and before > 0:
+            change = (now - before) / before
         else:
-            stage_list.append('BMIp_Change_1')
+            change = 0.0  # no usable data: treat as "no change"
+        stage_list.append('BMIp_Change_' + str(_qcut_bin(change, WFL_CHANGE_EDGES[t])))
 
-    return pd.DataFrame({'age_dict': t_list, 'stage': stage_list})
+    # 3) weight status at 24 months (underweight / normal / overweight / obesity), as before
+    hv = ih[ih['age_dict'] <= 24]['value']
+    wv = iw[iw['age_dict'] <= 24]['value']
+    status = None
+    if len(hv) and len(wv):
+        try:
+            status, _ = calc_bmip({'height': hv.iloc[-1], 'weight': wv.iloc[-1], 'sex': sex, 'age': 24}, map_dict)
+        except (IndexError, ValueError):
+            status = None  # length outside the WFL table
+    stage_list.append(status if status else 'Normal')
+
+    return pd.DataFrame({'age_dict': [6, 9, 12, 18, 24], 'stage': stage_list})
 
 
 def interpolate(df):
@@ -149,7 +200,30 @@ def process_input(data, map_dict):
     bmi_df = add_age(bmi_df, dob)
 
     return {'medications': medication_df, 'observations': observation_df, 'conditions': condition_df,
-            'patient': patient, 'family_history': None, 'bmi': bmi_df, 'bmi_stage': bmi_stage_df}
+            'patient': patient, 'family_history': None, 'bmi': bmi_df, 'bmi_stage': bmi_stage_df,
+            'coverage': data.get('coverage') or []}
+
+
+# Payer (Nov 2026): read from the insurance records the page sends (FHIR Coverage, or the insurer named on claims),
+# mapped to the model's payer categories from training: 'Medicaid/sCHIP' (public), 'Private/Commercial', 'NI' (no info).
+_PUBLIC_PAYER = re.compile(r"medicaid|medicare|\bs?chip\b|tricare|champus|medi-cal|masshealth|\bpublic\b|government", re.I)
+_NO_PAYER = re.compile(r"no[_ ]insurance|uninsured|self[- ]?pay|\bnone\b", re.I)
+_NOT_MEDICAL = re.compile(r"\bdental\b|\bvision\b", re.I)
+
+
+def payer_from_coverage(coverage):
+    """Return (model payer category, the insurance text it was based on). Uses the most recent record that names an insurer."""
+    recs = [c for c in (coverage or []) if isinstance(c, dict) and str(c.get('text') or '').strip()
+            and not _NOT_MEDICAL.search(str(c.get('text')))]
+    if not recs:
+        return 'NI', 'no insurance record'
+    latest = max(recs, key=lambda c: str(c.get('date') or ''))
+    text = str(latest['text'])
+    if _NO_PAYER.search(text):
+        return 'NI', text
+    if _PUBLIC_PAYER.search(text):
+        return 'Medicaid/sCHIP', text
+    return 'Private/Commercial', text
 
 
 def add_age(df, dob):
@@ -221,11 +295,10 @@ def map_concept_codes(prrocessed_data, map_dict):
             pct_obs = pct_obs[pct_obs['feat_dict'].notna()]
             obs_df = pd.concat([obs_df, pct_obs[obs_df.columns.intersection(pct_obs.columns)]],
                                ignore_index=True).sort_values(by=['age'])
-    ############################### Feed BMI z-score (after age 2) -- ASSUMED ################################
-    # ASSUMPTION, pending confirmation from the original author: concept 2000000043 (no LOINC code) is the
-    # BMI-for-age z-score. Its training cut-points (-0.52, 0.09, 0.61, 1.2) fit a z-score, and adding it made
-    # predictions track children's own percentiles noticeably better in local tests. Remove this block if the
-    # author says the concept is something else.
+    ############################### Feed BMI z-score (after age 2) ################################
+    # Confirmed by Mehak Gupta (Nov 2026): concept 2000000043 is "BMI for age z score NHANES 2000", i.e. the
+    # CDC 2000 BMI-for-age z-score (the same CDC 2000 L/M/S table as data/bmip.csv). It has no LOINC code, so
+    # the app computes it from BMI.
     z_concept = '2000000043'
     if bmi_concept is not None and len(bmi_df) and z_concept in meas_q.index:
         sex_code = 2 if str(prrocessed_data['patient'].gender).lower() == 'female' else 1
@@ -301,7 +374,7 @@ def extract_demo_data(data, map_dict):
         eth, race = 'NI', 'NI'
 
     sex = data["patient"].gender.capitalize()
-    payer = 'Medicaid/sCHIP'  # TODO
+    payer, _ = payer_from_coverage(data.get('coverage'))  # was hard-coded to 'Medicaid/sCHIP' for every child
     coi = 'COI_2'  # TODO
 
     if eth == "Hispanic or Latino":

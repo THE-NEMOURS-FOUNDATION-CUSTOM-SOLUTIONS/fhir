@@ -1139,11 +1139,14 @@
             get_meds().then(function (med) {
                 get_conds().then(function (cond) {
                     get_obsrvs().then(async function (obsrv) {
+                        // Insurance records, for the model's payer input (empty list if none)
+                        const coverage = await get_coverage();
                         data = {
                             'patient': pt,
                             'medications': med,
                             'conditions': cond,
-                            'observations': obsrv
+                            'observations': obsrv,
+                            'coverage': coverage
                         }
                         anthropometic = await communicate_server(data);
                         get_server_response(anthropometic);
