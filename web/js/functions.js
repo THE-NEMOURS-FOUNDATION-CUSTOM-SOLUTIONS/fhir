@@ -1,4 +1,11 @@
 const debug = true;
+
+// D-04 (patient switching): read the launch from this page's own URL (?state=...). With the library's
+// default, every window uses whichever launch happened last in shared storage, so a window could load
+// another patient after a reload. Must match launch.html / launch-local.html.
+if (typeof FHIR !== "undefined") {
+    FHIR.oauth2.settings.fullSessionStorageSupport = false;
+}
 const inference_server = "http://localhost:4000"; // "https://wlmresfhr500.nemours.org/nemours-fhir-obesity/inference/";
 const fhir_server = "http://localhost:3000"; // "https://wlmresfhr500.nemours.org/nemours-fhir-obesity/fhir/";
 function communicate_server(data) {
@@ -372,6 +379,7 @@ function get_server_response(data) {
     document.getElementById('plot').src = 'data:image/png;base64,' + data['img'];
     /* new chart */
     renderInteractiveBMIChart(data['chart_data']);
+    renderChartSummary(data['chart_data']);
     renderRiskSentence(data);
 
 }
@@ -411,6 +419,100 @@ function renderRiskSentence(data) {
         " of developing an unhealthy weight by the age of " + targetAge + ".";
     el.hidden = false;
 }
+
+
+/* 1 -> "1st", 2 -> "2nd", 93 -> "93rd", 11 -> "11th" */
+function ordinal(n) {
+    const v = Math.round(n);
+    const teen = v % 100 >= 11 && v % 100 <= 13;
+    const suffix = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[v % 10] || "th");
+    return v + suffix;
+}
+
+
+/* Accessibility: write the chart's points out as text (keyboard and screen-reader users can't
+   hover the chart). Same points as the chart: recorded BMI from age 2 up, and the model's predictions. */
+function renderChartSummary(chartData) {
+    const box = document.getElementById("chart-summary-box");
+    const body = document.getElementById("chart-summary");
+    if (!box || !body) return;
+    body.replaceChildren();
+
+    const finite = function (p) { return Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)); };
+    const recorded = ((chartData && chartData.observed) || []).filter(finite)
+        .filter(function (p) { return Number(p.x) >= 2 && Number(p.x) <= 10; });
+    const predicted = ((chartData && chartData.predicted) || []).filter(finite);
+
+    const section = function (heading, items, emptyText) {
+        const h = document.createElement("p");
+        h.className = "chart-summary-heading";
+        h.textContent = heading;
+        body.appendChild(h);
+        if (!items.length) {
+            const p = document.createElement("p");
+            p.textContent = emptyText;
+            body.appendChild(p);
+            return;
+        }
+        const ul = document.createElement("ul");
+        items.forEach(function (text) {
+            const li = document.createElement("li");
+            li.textContent = text;
+            ul.appendChild(li);
+        });
+        body.appendChild(ul);
+    };
+
+    section("Recorded BMI (age 2 and older)",
+        recorded.map(function (p) {
+            return "Age " + Number(p.x).toFixed(1) + " years: BMI " + Number(p.y).toFixed(1);
+        }),
+        "No recorded BMI from age 2 onward.");
+
+    section("Predicted BMI (model, not validated)",
+        predicted.map(function (p) {
+            const pct = Number(p.percentile);
+            const where = p.above_97th ? "at or above the 97th percentile"
+                : (Number.isFinite(pct) ? ordinal(pct) + " percentile" : "");
+            return "Age " + Number(p.x) + " years: BMI " + Number(p.y).toFixed(1) +
+                (p.above_97th ? " or higher" : "") + (where ? " (" + where + ")" : "");
+        }),
+        "No predictions for this patient.");
+
+    box.hidden = false;
+}
+
+
+/* Accessibility: name each percentile curve at its right-hand end ("5th" ... "97th"), so the
+   curves aren't told apart by colour alone. Draws only curves that end inside the chart. */
+const percentileLabelPlugin = {
+    id: "percentileLabels",
+    afterDatasetsDraw: function (chart) {
+        const ctx = chart.ctx;
+        const area = chart.chartArea;
+        ctx.save();
+        ctx.font = "600 11px Montserrat, sans-serif";
+        ctx.fillStyle = "#34495E";
+        ctx.textBaseline = "middle";
+        const labels = [];
+        chart.data.datasets.forEach(function (dataset, i) {
+            if (!dataset.curveLabel || !chart.isDatasetVisible(i)) return;
+            const points = chart.getDatasetMeta(i).data;
+            const last = points[points.length - 1];
+            if (!last || last.y < area.top || last.y > area.bottom) return;
+            labels.push({ text: dataset.curveLabel, y: last.y });
+        });
+        // Keep neighbouring labels (e.g. 5th and 10th) at least 12px apart, working up from the bottom
+        labels.sort(function (a, b) { return b.y - a.y; });
+        for (let k = 1; k < labels.length; k++) {
+            labels[k].y = Math.min(labels[k].y, labels[k - 1].y - 12);
+        }
+        labels.forEach(function (label) {
+            ctx.fillText(label.text, area.right + 4, label.y);
+        });
+        ctx.restore();
+    }
+};
 
 
 /* UI-007: Interactive BMI Growth Chart */
@@ -474,6 +576,7 @@ function renderInteractiveBMIChart(chartData) {
 
         return {
             label: name.substring(1) + "th percentile",
+            curveLabel: name.substring(1) + "th",  // drawn at the curve's end
             data: points,
             borderColor: percentileColors[name],
             backgroundColor: percentileColors[name],
@@ -611,6 +714,8 @@ function renderInteractiveBMIChart(chartData) {
                 datasets: datasets
             },
 
+            plugins: [percentileLabelPlugin],
+
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -618,6 +723,11 @@ function renderInteractiveBMIChart(chartData) {
                 normalized: true,
 
                 parsing: false,
+
+                // Room on the right for the percentile labels
+                layout: {
+                    padding: { right: 40 }
+                },
 
                 interaction: {
                     mode: "nearest",
@@ -669,7 +779,7 @@ function renderInteractiveBMIChart(chartData) {
                                     return context.dataset.label + ": BMI " +
                                         context.parsed.y.toFixed(1) +
                                         (Number.isFinite(info.percentile)
-                                            ? " (" + Math.round(info.percentile) + "th percentile)"
+                                            ? " (" + ordinal(info.percentile) + " percentile)"
                                             : "");
                                 }
                                 return context.dataset.label +

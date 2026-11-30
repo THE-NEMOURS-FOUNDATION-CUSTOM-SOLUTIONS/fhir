@@ -6,6 +6,7 @@ from config import config
 
 warnings.simplefilter(action='ignore', category=FutureWarning)
 import pickle
+import html
 import math
 import re
 from model import EncDec2
@@ -674,7 +675,7 @@ def extract_ehr_history(prrocessed_data, age_in_month):
 
     out_str = ""
     for i in out_df['Title'].tolist():
-        out_str += "<li>" + i + "</li>"
+        out_str += "<li>" + html.escape(str(i)) + "</li>"  # display text comes from the patient record
     out_str = "<ul>" + out_str + "</ul>"
     return {"moc_data": out_str}
 

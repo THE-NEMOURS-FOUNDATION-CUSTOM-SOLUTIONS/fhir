@@ -1,5 +1,7 @@
 # import joblib
+import html
 import os
+from urllib.parse import quote
 from flask import Flask, jsonify, request
 from flask_cors import CORS, cross_origin
 # for new bmi chart ui-007
@@ -3181,8 +3183,11 @@ def index():
     buf = plot_bmi_percentiles(age_l, anthropometric_data['bmi_y'], sex=sex_code)
 
     response_dict = {}
-    # print(data['patient']['name'][0])
-    pop3 = '''<a href="./popup3.html?name='''+data['patient']['name'][0]['given'][0]+'''" target="_blank">
+    # Patient-record text is escaped before it goes into HTML (the page inserts these as HTML),
+    # so a name or code display containing markup can't run as script.
+    given = data['patient']['name'][0]['given'][0]
+    family = data['patient']['name'][0]['family']
+    pop3 = '''<a href="./popup3.html?name=''' + html.escape(quote(given)) + '''" target="_blank">
             <img src="assets/icon/info.png" alt="About this growth chart" height="25px">
     </a>'''
     response_dict['img' ] = buf
@@ -3195,8 +3200,8 @@ def index():
         predicted=predicted_points
     )
     response_dict['pop3'] = pop3
-    response_dict['name'] = "<b>Name: </b>"+ data['patient']['name'][0]['given'][0] + " " + data['patient']['name'][0]['family']
-    response_dict['dob'] = "<b>DOB: </b>" + data['patient']['birthDate']
+    response_dict['name'] = "<b>Name: </b>" + html.escape(given + " " + family)
+    response_dict['dob'] = "<b>DOB: </b>" + html.escape(str(data['patient']['birthDate']))
     response_dict['result'] = inference_data['preds']
     # UI-014: numeric probabilities and first name, so the page can build the '1 in X chance' sentence.
     response_dict['risk_predictions'] = inference_data.get('probs', [])

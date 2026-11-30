@@ -830,6 +830,36 @@
             font-style: italic;
         }
 
+        /* Accessibility: chart values as text, under the BMI chart */
+        .chart-text-summary {
+            text-align: left;
+            margin: 0 0 8px;
+            font-size: 14px;
+            color: #243746;
+        }
+
+        .chart-text-summary summary {
+            cursor: pointer;
+            color: #0D3F6B;
+            font-weight: 600;
+            padding: 4px 0;
+        }
+
+        .chart-text-summary summary:focus-visible {
+            outline: 3px solid #1F6FB2;
+            outline-offset: 2px;
+        }
+
+        .chart-text-summary .chart-summary-heading {
+            font-weight: 600;
+            margin: 10px 0 4px;
+        }
+
+        .chart-text-summary ul {
+            margin: 0 0 4px;
+            padding-left: 20px;
+        }
+
     </style>
 </head>
 <body>
@@ -895,12 +925,19 @@
                 <div id="interactive-chart-wrapper" hidden>
                     <canvas id="bmiChart"
                             role="img"
-                            aria-label="Interactive BMI-for-age growth chart">
+                            aria-label="Interactive BMI-for-age growth chart"
+                            aria-describedby="chart-summary">
                     </canvas>
                 </div>
 
                 <!-- Keep original PNG fallback -->
                 <img id="plot" alt="Patient growth chart">
+
+                <!-- Accessibility: the chart's points as text, filled in by functions.js -->
+                <details class="chart-text-summary" id="chart-summary-box" hidden>
+                    <summary>Chart values as text</summary>
+                    <div id="chart-summary"></div>
+                </details>
             </div>
 
             <!-- Weight Tab -->
@@ -1163,6 +1200,11 @@
             });
         }).catch(function (error) {
             console.error('An error occurred:', error);
+            // D-04: without this window's own launch we can't tell which patient to show,
+            // so say so rather than leave the page blank.
+            document.getElementById("result").textContent =
+                "This page isn't linked to a patient. Please relaunch GrowSmart from the patient's chart.";
+            document.getElementById("risk").textContent = "";
         });
     }
 

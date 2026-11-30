@@ -1,4 +1,4 @@
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import pandas as pd
 from flask import Flask, jsonify
 import io
@@ -26,34 +26,35 @@ def plot_bmi_percentiles(age_list,bmi_list, sex):
         print("No data available for the given age range and sex.")
         return
 
-    # Plotting
-    plt.figure(figsize=(12, 8))
+    # Plotting. A standalone Figure, not pyplot: pyplot keeps every figure open (two per request were
+    # never closed) and shares one "current figure" between the server's request threads; its default
+    # Tk window backend also fails off the main thread.
+    fig = Figure(facecolor='#FEF9EF')
+    ax = fig.subplots()
 
     # Define the percentiles to plot
     percentiles = ['P5', 'P10', 'P25', 'P50', 'P75', 'P85', 'P90', 'P95', 'P97']
-    plt.figure(facecolor='#FEF9EF')
     for percentile in percentiles:
-        plt.plot(filtered_data['Age'], filtered_data[percentile], label=percentile)
+        ax.plot(filtered_data['Age'], filtered_data[percentile], label=percentile)
 
         x_last = age_range[1]
         y_last = filtered_data[percentile].iloc[-1]
-        plt.annotate(percentile[1:]+"%", xy=(x_last, y_last), xytext=(x_last+0.1, y_last-0.15),
-                     fontsize=10, color='black', ha='left')
+        ax.annotate(percentile[1:]+"%", xy=(x_last, y_last), xytext=(x_last+0.1, y_last-0.15),
+                    fontsize=10, color='black', ha='left')
 
     # Plot all BMI data points
-    plt.plot(age_list, bmi_list, 'o', color='#0D3F6B', markersize=10, alpha=0.75)
+    ax.plot(age_list, bmi_list, 'o', color='#0D3F6B', markersize=10, alpha=0.75)
 
     # Highlight the last three points in red
     if len(age_list) >= 3:
-        plt.plot(age_list[-3:], bmi_list[-3:], 'o', color='red', markersize=10, alpha=0.75)
-    plt.xlabel('Age')
-    plt.ylabel('BMI')
-    plt.ylim(12, 26)
-    plt.xlim(age_range[0], age_range[1])
-    plt.grid(True)
-    #plt.savefig("/var/www/nemours-fhir-obesity/web/assets/chart.png", bbox_inches='tight')
+        ax.plot(age_list[-3:], bmi_list[-3:], 'o', color='red', markersize=10, alpha=0.75)
+    ax.set_xlabel('Age')
+    ax.set_ylabel('BMI')
+    ax.set_ylim(12, 26)
+    ax.set_xlim(age_range[0], age_range[1])
+    ax.grid(True)
     buf = io.BytesIO()
-    plt.savefig(buf, format='png', bbox_inches='tight')
+    fig.savefig(buf, format='png', bbox_inches='tight')
     buf.seek(0)
     image_base64 = base64.b64encode(buf.getvalue()).decode('utf8')
     return image_base64

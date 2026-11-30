@@ -7,6 +7,9 @@
     </head>
     <body>
         <script>
+            // D-04: keep this launch in this window's URL (?state=...), not in a storage slot shared with
+            // other windows; otherwise a later launch elsewhere can make this window show that patient.
+            FHIR.oauth2.settings.fullSessionStorageSupport = false;
             FHIR.oauth2.authorize({
               clientId: "my_web_app",
 
