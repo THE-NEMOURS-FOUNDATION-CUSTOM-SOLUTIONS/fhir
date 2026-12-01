@@ -5,7 +5,7 @@ import numpy as np
 from config import config
 
 warnings.simplefilter(action='ignore', category=FutureWarning)
-import pickle
+import json
 import html
 import math
 import re
@@ -24,13 +24,10 @@ importlib.reload(model)
 
 person_id = 820427166
 
-if config["DEBUG"]:
-    data_folder = "./data/"
-    model_folder = "./new_saved_models_d/"
-    model_folder_reg = "./new_saved_models_reg_d/"
-else:
-    data_folder = "/var/www/nemours-fhir-obesity/inference/data/"
-    model_folder = "/var/www/nemours-fhir-obesity/inference/saved_models/"
+# Folders next to this file (see config.py), so they don't depend on the debug setting or the working folder.
+data_folder = config["DATA_DIR"]
+model_folder = config["MODEL_DIR"]
+model_folder_reg = config["MODEL_DIR_REG"]
 
 
 # Under-2 growth features (BMIp_Change_*), rebuilt to match training (Nov 2026).
@@ -495,6 +492,15 @@ def extract_dec_data(data, map_dict, obser_pred_wins):
     return dr
 
 
+def _read_lookup(name):
+    """Read one code lookup table from data/<name>.json.
+    These were pickle files until Dec 2026; loading a pickle can run code, so they were converted to JSON with
+    identical contents. Stored as [key, value] pairs because some tables mix number and text keys (e.g. 0 and
+    'Black' in demoVocab), which plain JSON objects would turn into text."""
+    with open(data_folder + name + '.json', encoding='utf-8') as f:
+        return {k: v for k, v in json.load(f)}
+
+
 def read_mapping_dicts():
     print("Reading mapping dictionaries...")
 
@@ -515,18 +521,12 @@ def read_mapping_dicts():
     meas_quartiles['col_name'] = meas_quartiles['col_name'].astype(str).apply(lambda x: x[:-2])
     meas_quartiles = meas_quartiles.set_index('col_name')
 
-    with open(data_folder + 'loinc2concept', 'rb') as f:
-        loinc2concept = pickle.load(f)
-    with open(data_folder + 'snomed2desc', 'rb') as f:
-        snomed2desc = pickle.load(f)
-    with open(data_folder + 'rxcode2conceptid', 'rb') as f:
-        rxcode2concept = pickle.load(f)
-    with open(data_folder + 'atc_map', 'rb') as f:
-        atc_map = pickle.load(f)
-    with open(data_folder + 'featVocab', 'rb') as f:
-        feat_vocab = pickle.load(f)
-    with open(data_folder + 'demoVocab', 'rb') as f:
-        demoVocab = pickle.load(f)
+    loinc2concept = _read_lookup('loinc2concept')
+    snomed2desc = _read_lookup('snomed2desc')
+    rxcode2concept = _read_lookup('rxcode2conceptid')
+    atc_map = _read_lookup('atc_map')
+    feat_vocab = _read_lookup('featVocab')
+    demoVocab = _read_lookup('demoVocab')
 
     return {"meas_quartiles": meas_quartiles, "loinc2concept": loinc2concept, "snomed2desc": snomed2desc,
             "rxcode2concept": rxcode2concept, "atc_map": atc_map, "feat_vocab": feat_vocab,
@@ -633,6 +633,18 @@ def return_model(path, linear_size, time, has_med=False, task="classification"):
     model = EncDec2(model_config)
     model.load_state_dict(torch.load(path, map_location=model_config["device"], weights_only=True))
     return model
+
+
+# Risk outputs that can't be used (checked Nov 30 2026):
+# - The age-6 risk model file (new_saved_models_d/obsNew_4.tar) was never trained: every layer's weights are still
+#   within ~1.1-2.2x their random starting range (the trained files are 6-18x), and it was saved from a separate GPU
+#   run. The Nov 30 re-send is byte-identical to the Feb 2024 copy in git history, and both have the same weights as
+#   this file. Its outputs are in the thousands, so sigmoid gives 0% (or 100%) for every child. main.py skips it;
+#   regression still runs at age 6.
+UNTRAINED_RISK_MODELS = {6}
+# Trained risk heads give raw outputs (logits) within about +-5 on real inputs. Far outside that, sigmoid returns
+# 0% or 100% whatever the child's data, e.g. the age-5 model's first year (age 6) sits near -400 for every child.
+MAX_PLAUSIBLE_LOGIT = 20
 
 
 def load_models():
@@ -848,6 +860,14 @@ def inference(data, net, obsrv_max, obs=1, return_list=False, return_bmi=False):
     output_time_list = []
     output_pct_list = []  # numeric copy of the probabilities, for the UI sentence (UI-014)
     for i in range(0, len(prob) - 1):  # time
+        # Saturated head (see MAX_PLAUSIBLE_LOGIT): its 0% / 100% doesn't depend on the child, so don't show it.
+        # logits: raw head outputs, shape (patients, time, 1).
+        if abs(float(logits[0, i, 0].detach())) > MAX_PLAUSIBLE_LOGIT:
+            output_class_list.append('Not available')
+            output_prob_list.append('Not available')
+            output_time_list.append(obsrv_max + i + 1)
+            output_pct_list.append(None)
+            continue
         if output[i].data.cpu().numpy()[0] == 0:  ## 0 is for the first patient
             output_class_list.append('No')
         else:
@@ -887,4 +907,5 @@ def inference(data, net, obsrv_max, obs=1, return_list=False, return_bmi=False):
             index=False, justify='left', escape=False).replace('<table border="1" class="dataframe">',
                                                                tbl_config)  # , 'Obesity': output_class_list
         return {'preds': preds,
-                'probs': [{'age': a, 'percent': round(p, 1)} for a, p in zip(output_time_list, output_pct_list)]}
+                'probs': [{'age': a, 'percent': round(p, 1)} for a, p in zip(output_time_list, output_pct_list)
+                          if p is not None]}

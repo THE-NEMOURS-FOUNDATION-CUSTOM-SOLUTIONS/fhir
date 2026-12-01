@@ -12,7 +12,19 @@ DEBUG = config["DEBUG"]
 
 # from tensorflow import keras
 app = Flask(__name__)
-cors = CORS(app)
+# Refuse oversized requests. A child's full record is well under this.
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
+# Only the GrowSmart web app may call this API from a browser (InfoSec intake Q29); set the allowed origins with
+# GROWSMART_ALLOWED_ORIGINS (config.py). The @cross_origin() decorators below read this setting too.
+app.config["CORS_ORIGINS"] = config["ALLOWED_ORIGINS"]
+cors = CORS(app, origins=config["ALLOWED_ORIGINS"])
+
+
+def debug_log(*args):
+    """Per-request diagnostics. They include patient details, so they print only with GROWSMART_DEBUG=1
+    (local testing with synthetic patients). Production logs carry no patient data (InfoSec intake Q18)."""
+    if DEBUG:
+        print(*args)
 
 map_dict = read_mapping_dicts()
 
@@ -3102,7 +3114,13 @@ def observation():
 
 
 
-@app.route("/", methods=["POST", "GET"])
+@app.route("/health", methods=["GET"])
+def health():
+    """Liveness check for the container (no patient data)."""
+    return jsonify({"status": "ok"})
+
+
+@app.route("/", methods=["POST"])
 @cross_origin()
 def index():
 
@@ -3110,12 +3128,12 @@ def index():
     prrocessed_data = process_input(data, map_dict)
     prrocessed_data = map_concept_codes(prrocessed_data, map_dict)
     obser_pred_wins = determine_observ_predict_windows(prrocessed_data)  # Determine observation and prediction windows
-    print("\n===== GROWSMART DIAGNOSTICS =====")
-    print("Patient DOB:", prrocessed_data["patient"].birthDate.date)
-    print("Selected model age:", obser_pred_wins["obser_max"])
-    print("Available model ages:", list(models.keys()))
-    print("Model found:", obser_pred_wins["obser_max"] in models)
-    print("================================\n")
+    debug_log("\n===== GROWSMART DIAGNOSTICS =====")
+    debug_log("Patient DOB:", prrocessed_data["patient"].birthDate.date)
+    debug_log("Selected model age:", obser_pred_wins["obser_max"])
+    debug_log("Available model ages:", list(models.keys()))
+    debug_log("Model found:", obser_pred_wins["obser_max"] in models)
+    debug_log("================================\n")
     represantation_data = extract_representations(prrocessed_data, map_dict, obser_pred_wins)
 
     net, net_reg = models.get(obser_pred_wins["obser_max"], (None, None))
@@ -3124,12 +3142,18 @@ def index():
         inference_data = {'preds': "No model available to predict for patients at this age."}
     else:
 
-        # Classification: future obesity probabilities
-        inference_data = inference(
-            represantation_data,
-            net,
-            obser_pred_wins["obser_max"]
-        )
+        # Classification: future obesity probabilities.
+        # The age-6 risk model file was never trained (see UNTRAINED_RISK_MODELS in util.py): it gives 0% for every
+        # child, so show that risk isn't available instead. The regression below still runs.
+        if obser_pred_wins["obser_max"] in UNTRAINED_RISK_MODELS:
+            debug_log("Risk model skipped for age", obser_pred_wins["obser_max"], "-> untrained model file")
+            inference_data = {'preds': "Obesity risk is not available for children this age yet."}
+        else:
+            inference_data = inference(
+                represantation_data,
+                net,
+                obser_pred_wins["obser_max"]
+            )
 
         # Regression: future BMI predictions (experimental).
         # The regression checkpoints only accept the age-6 input shape, and a failure here
@@ -3142,25 +3166,25 @@ def index():
                 return_bmi=True
             )
         except RuntimeError as exc:
-            print("Regression model skipped for age", obser_pred_wins["obser_max"], "->", exc)
+            debug_log("Regression model skipped for age", obser_pred_wins["obser_max"], "->", exc)
 
-        print("REGRESSION BMI PREDICTIONS:", reg_data)
+        debug_log("REGRESSION BMI PREDICTIONS:", reg_data)
 
 
     anthropometric_data = extract_anthropometric_data(prrocessed_data, obser_pred_wins["obser_max"]) # BMI during the ages
     ehr_history = extract_ehr_history(prrocessed_data, obser_pred_wins["obser_max"] * 12)
     age_l = [x / 12 for x in anthropometric_data['bmi_x']]
-    print("\n===== BMI DIAGNOSTICS =====")
-    print("Patient:", data['patient']['name'][0]['given'][0])
-    print("BMI ages (years):", age_l)
-    print("BMI values:", anthropometric_data['bmi_y'])
-    print("===========================\n")
+    debug_log("\n===== BMI DIAGNOSTICS =====")
+    debug_log("Patient:", data['patient']['name'][0]['given'][0])
+    debug_log("BMI ages (years):", age_l)
+    debug_log("BMI values:", anthropometric_data['bmi_y'])
+    debug_log("===========================\n")
     # print(age_l, anthropometric_data['bmi_y'])
-    print("\n===== REGRESSION MODEL DEBUG =====")
-    print("Model task:", net_reg.task if net_reg is not None else None)
-    print("Model age:", obser_pred_wins["obser_max"])
-    print("Regression output:", reg_data)
-    print("==================================\n")
+    debug_log("\n===== REGRESSION MODEL DEBUG =====")
+    debug_log("Model task:", net_reg.task if net_reg is not None else None)
+    debug_log("Model age:", obser_pred_wins["obser_max"])
+    debug_log("Regression output:", reg_data)
+    debug_log("==================================\n")
     # CDC growth tables: 1 = male, 2 = female.
     sex_code = 2 if (data['patient'].get('gender') or '').lower() == 'female' else 1
 
@@ -3216,8 +3240,8 @@ def index():
 
 
 if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 4000))
-    if DEBUG:
-        app.run(debug=True, host='0.0.0.0', port=port)
-    else:
-        app.run(debug=True, host='0.0.0.0', port=port, ssl_context=('./key/cert.pem', './key/key.pem'))
+    # Local / simple runs. The container runs gunicorn instead (see Dockerfile).
+    # Never Flask's debug mode: its interactive debugger lets anyone who can reach the server run code on it.
+    # Listens on this computer only unless GROWSMART_HOST says otherwise; HTTPS only if a certificate is given.
+    tls = (config["TLS_CERT"], config["TLS_KEY"]) if config["TLS_CERT"] and config["TLS_KEY"] else None
+    app.run(debug=False, host=config["HOST"], port=config["PORT"], ssl_context=tls)

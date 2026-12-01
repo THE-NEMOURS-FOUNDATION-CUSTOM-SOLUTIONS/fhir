@@ -8,13 +8,13 @@ import base64
 
 from config import config
 
+# CDC BMI-for-age table, next to this file (see config.py)
+BMIP_CSV = config["DATA_DIR"] + "bmip.csv"
+
 
 def plot_bmi_percentiles(age_list,bmi_list, sex):
     age_range = [2,10]#[min(age_list)-1, max(age_list)+1]
-    if config["DEBUG"]:
-        bmi_data = pd.read_csv("./data/bmip.csv")
-    else:
-        bmi_data = pd.read_csv("/var/www/nemours-fhir-obesity/inference/data/bmip.csv")
+    bmi_data = pd.read_csv(BMIP_CSV)
 
     # Filter data based on the provided age range and sex
     bmi_data['Age'] = bmi_data['Agemos'] / 12
@@ -67,7 +67,7 @@ def percentile_to_bmi(age_years, percentile, sex):
     """
     from scipy.stats import norm
 
-    path = "./data/bmip.csv" if config["DEBUG"] else "/var/www/nemours-fhir-obesity/inference/data/bmip.csv"
+    path = BMIP_CSV
     lms = pd.read_csv(path)
     lms = lms[lms["Sex"] == sex]
     row = lms.iloc[(lms["Agemos"] - age_years * 12.0).abs().argmin()]
@@ -85,10 +85,7 @@ def get_interactive_bmi_data(age_list, bmi_list, sex, predicted=None):
     BMI measurements for an interactive frontend chart.
     """
 
-    if config["DEBUG"]:
-        path = "./data/bmip.csv"
-    else:
-        path = "/var/www/nemours-fhir-obesity/inference/data/bmip.csv"
+    path = BMIP_CSV
 
     bmi_data = pd.read_csv(path)
     bmi_data["Age"] = bmi_data["Agemos"] / 12.0

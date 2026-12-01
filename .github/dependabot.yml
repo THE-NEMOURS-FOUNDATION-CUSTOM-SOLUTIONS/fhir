@@ -1,0 +1,15 @@
+# Dependabot: weekly pull requests for security fixes and updates (InfoSec intake Q22, Q28).
+# Takes effect once this file is on GitHub and Dependabot alerts are on (repo Settings > Code security).
+# The front-end libraries in web/vendor/ are plain files Dependabot can't see; see web/vendor/README.md.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/inference"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "docker"
+    directories:
+      - "/inference"
+      - "/web"
+    schedule:
+      interval: "weekly"

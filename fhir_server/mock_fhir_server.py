@@ -169,4 +169,4 @@ if __name__ == "__main__":
     print(f"Patient/{PATIENT['id']}  DOB {PATIENT['birthDate']}  "
           + ", ".join(f"{k}: {len(v)}" for k, v in RESOURCES.items()))
     # Threading: a browser's idle keep-alive connection would otherwise block every other request.
-    ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()  # this computer only

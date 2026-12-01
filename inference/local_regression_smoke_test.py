@@ -20,7 +20,7 @@ DATE_KEYS = {
 
 
 def get_resources(endpoint):
-    with urlopen(f"{BASE}/{endpoint}", timeout=25) as reply:
+    with urlopen(f"{BASE}/{endpoint}", timeout=25) as reply:  # nosec B310: fixed local http URL (BASE)
         bundle = json.load(reply)
     return [entry["resource"] for entry in bundle.get("entry", []) if "resource" in entry]
 
@@ -86,7 +86,7 @@ def main():
     )
 
     try:
-        with urlopen(request, timeout=120) as reply:
+        with urlopen(request, timeout=120) as reply:  # nosec B310: fixed local http URL (BASE)
             response = json.load(reply)
             status = reply.status
     except HTTPError as exc:

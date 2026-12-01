@@ -13,14 +13,28 @@ Reliable prediction of pediatric obesity can offer a valuable resource to the pr
 ```
 cd ./web
 docker image build -t web_image .
-docker run -p 443:443 -d web_image
+docker run -p 8000:8000 -d web_image
 
 cd ./inference
 docker image build -t engine_image .
-docker run -p 4000:4000  -d engine_image
+docker run -p 4000:4000 -e GROWSMART_ALLOWED_ORIGINS=http://localhost:8000 -d engine_image
 
 
 https://launch.smarthealthit.org
 
-https://localhost/launch.html
-```   
+http://localhost:8000/launch.html
+```
+
+Both containers serve plain HTTP; in production, put them behind an HTTPS web server or reverse proxy.
+Settings (environment variables):
+
+- `GROWSMART_ALLOWED_ORIGINS` (inference): comma-separated web app addresses allowed to call the API
+  (default `http://localhost:8000,http://127.0.0.1:8000`).
+- `GROWSMART_DEBUG=1` (inference): print per-request diagnostics, which include patient details.
+  For local testing with synthetic patients only.
+- `GROWSMART_HOST`, `PORT`: listening address and port when run with `python main.py`
+  (default `127.0.0.1`, this computer only).
+- `GROWSMART_TLS_CERT`, `GROWSMART_TLS_KEY`: certificate and key for HTTPS with `python main.py`.
+  Keep them outside the app folders.
+
+Front-end libraries are bundled in `web/vendor/` (see its README); the app loads nothing from public CDNs.   

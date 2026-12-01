@@ -4,7 +4,7 @@ import socket
 server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
 # Define the host and the port on which to listen
-host = '0.0.0.0'
+host = '127.0.0.1'  # this computer only (local test tool)
 port = 3000
 
 # Bind the socket to the address and port

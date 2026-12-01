@@ -1,0 +1,12 @@
+# Keep keys, caches and development-only files out of the image.
+key/
+*.pem
+*.key
+.env*
+__pycache__/
+*.pyc
+Dockerfile
+.dockerignore
+local_regression_smoke_test.py
+local_synthetic_fhir_request.json
+train.py
