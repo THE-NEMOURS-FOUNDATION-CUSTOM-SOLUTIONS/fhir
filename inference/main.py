@@ -5,7 +5,7 @@ from urllib.parse import quote
 from flask import Flask, jsonify, request
 from flask_cors import CORS, cross_origin
 # for new bmi chart ui-007
-from bmi_chart import plot_bmi_percentiles, get_interactive_bmi_data, percentile_to_bmi
+from bmi_chart import plot_bmi_percentiles, get_interactive_bmi_data, percentile_to_bmi, get_weight_percentile_curves
 from util import *
 
 DEBUG = config["DEBUG"]
@@ -3224,6 +3224,8 @@ def index():
         predicted=predicted_points
     )
     response_dict['pop3'] = pop3
+    # CDC weight-for-age curves for the Weight tab (the page ignores this key if SHOW_WEIGHT_PERCENTILES is off).
+    response_dict['weight_chart_data'] = get_weight_percentile_curves(sex_code)
     response_dict['name'] = "<b>Name: </b>" + html.escape(given + " " + family)
     response_dict['dob'] = "<b>DOB: </b>" + html.escape(str(data['patient']['birthDate']))
     response_dict['result'] = inference_data['preds']

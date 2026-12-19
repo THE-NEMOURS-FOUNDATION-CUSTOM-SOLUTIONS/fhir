@@ -1,12 +1,103 @@
-# GrowSmart v2: changes since `main`
+# GrowSmart change log (v2 and v3)
 
-This branch collects the local fixes made in Nov 2026 to the model pipeline, the user interface and local testing, and a
-security hardening pass done Dec 1, 2026. Predictions on the test patients are unchanged by the security pass (see
-[Testing](#testing)).
+This file covers two stages of work:
+
+- **v3** (branch `v3`, Dec 7-19, 2026): demo-feedback UI changes, new CDC growth charts, rewritten information text, new
+  tests, and removal of the AVS buttons. Section [v3](#v3-changes-since-v2) below.
+- **v2** (branch `v2`, Nov 2026 - Dec 1, 2026): local fixes to the model pipeline, the user interface and local testing,
+  and a security hardening pass. Sections 1-5, Testing and Known limitations below. Predictions on the test patients
+  are unchanged by the security pass (see [Testing](#testing)).
 
 All predictions are **unvalidated** against real outcomes and should be labeled that way wherever they are shown.
 
 ---
+
+## v3: changes since v2
+
+### AVS system removed (Dec 19, 2026)
+
+Decision: remove the after-visit-summary (AVS) system for now.
+
+- Removed the "Add to AVS" button on every resource, the "No resources marked for the after-visit summary" line, and the
+  "Prototype: ... does not add it to the patient's AVS in Epic" note (`web/js/resources.js`, `web/index.html`), along with
+  their code and styling.
+- **Kept:** all resources, including the two YouTube video playlists. Each resource keeps its **Open** button; a resource
+  with no link still shows "Link needed".
+- Not removed: the English/Spanish toggle for the resource links (it is a separate feature).
+- Earlier mentions of "Add to AVS" in this file (UI-020 in section 2, and the resources line) describe v2 and no longer
+  apply to v3.
+- A copy of the web folder from before this change is kept outside the repo (`backups/pre-avs-removal-20261219`).
+
+### Resource list: Spanish versions and publishers (Dec 19, 2026)
+
+Checked the English videos and websites for Spanish versions (recorded in a spreadsheet kept outside the repo,
+`Resources_English_Spanish_Publishers.xlsx`; spreadsheets are not committed):
+
+- **Videos:** neither playlist has a Spanish version of the same video. Healthy Recipes (Nemours, 13 videos) and Fitness
+  Videos (Cincinnati Children's HealthWorks, 7 videos) are English audio and captions only, so their Spanish link stays
+  empty (`es: null`). Cincinnati Children's Spanish HealthWorks videos are a different series, so they were not used.
+- **Websites:** the Spanish links already in `web/js/resources.js` were confirmed to be the matching Spanish pages
+  (KidsHealth pairs through their own language tags; HealthyChildren.org "Nutrition" and "Nutrición" by comparing the
+  pages). No change needed.
+- Publisher recorded for each resource (Nemours, Nemours KidsHealth, American Academy of Pediatrics, Cincinnati Children's,
+  USDA for WIC, United Way for 211). The strength-and-movement handout's publisher is inferred.
+- WIC and 211 still have no links in either language.
+
+### Demo-feedback UI changes (Dec 11-12, 2026)
+
+Reviewer feedback from live demos: make the page read as a professional clinical tool that sits inside Epic.
+Planning notes for these changes are kept outside the repo.
+
+- **Name and date of birth no longer shown** on the page (the provider already sees the patient in Epic). The first name is
+  still used inside the risk sentence (`web/index.html`, `web/js/functions.js`).
+- **Risk sentence** reworded to natural frequencies: "In children like {Name}, about N out of 10 are expected to develop an
+  unhealthy weight by age X." N is rounded and never 0 or 10; under 10% it reads "about N out of 100", under 1% "fewer than
+  1 out of 100" (`formatRiskPhrase`, `formatRiskSentence` in `web/js/functions.js`). Wording and rounding still need approval.
+- **Predicted points drawn as hatched circles** (like `circleChange.png`) so they read as predictions, not measurements, with
+  a matching legend swatch. Recorded and predicted points are the same size. A note under each chart says hatched circles are
+  model predictions.
+- **Information text rewritten in neutral clinical language** (`web/intro.html`, `web/popup1.html`, `popup2.html`,
+  `popup3.html`): fixed typos, "BMI >= 95%" became "95th percentile", the conversation script became "Suggested language for
+  the conversation with the family". **Removed the "93% accurate ... so you can be confident" claim** (it had no source, and the
+  age-6 model is untrained); the text now says the model was developed and internally validated on historical records, that
+  performance may differ in other populations, and that the tool supports, and does not replace, clinical judgment.
+
+### Growth charts rebuilt from CDC data (Dec 12, 2026)
+
+Goal from the reviewer: the BMI and weight curves must be accurately constructed and look like the example photos.
+
+- **BMI chart** (ages 2-10, the patient's sex): CDC 2022 extended BMI-for-age table (`inference/data/bmi-age-2022.csv`, CDC's
+  file unchanged). Lines at the 5th, 10th, 25th, 50th, 75th, 85th, 90th and 95th percentiles, then dashed lines at 110%, 120%, 130% and
+  140% of the 95th (120% is CDC's own column; the others are CDC's 95th times the percentage), in the colors of
+  `BMICurve2.png`. The 97th-percentile line is gone from this chart. The BMI axis starts at 12 to 36 and grows in whole
+  steps if a patient value would fall outside it.
+- **Weight tab:** CDC 2000 weight-for-age curves (3rd to 97th, `inference/data/wtage.csv`) with the patient's recorded weights;
+  the API sends them as a new `weight_chart_data` key (`get_weight_percentile_curves` in `inference/bmi_chart.py`). A switch,
+  `SHOW_WEIGHT_PERCENTILES`, turns the tab back to the old chart. Predicted weight is not shown (the model predicts BMI).
+- **Chart look:** curves joined by straight segments through CDC's values (no smoothing), a label at the end of each line in
+  the line's color, 1-year gridlines labeled every 2 years, y-axis on both sides (weight right axis in lb), a heading naming the
+  sex shown ("BMI-for-age Percentiles (Girls, 2 to 10 years)"), a CDC source line, and a taller chart (520 px, 420 px on narrow
+  windows, from 400 and 430).
+- Predicted points above the 97th percentile are still drawn at the 97th-percentile BMI and say "at or above the 97th
+  percentile". Model inputs and outputs are unchanged.
+
+### Tests added
+
+- `web/tests/growth-chart.test.js`, `risk-sentence.test.js`, `weight-reference.test.js`: 18 tests. Run
+  `node --test web/tests/*.test.js` (on Node 22 the folder form `node --test web/tests/` fails).
+- `inference/test_bmi_range.py`, `inference/test_weight_curves.py`: 8 tests. Every curve point equals CDC's published value for
+  both sexes. Run `python -m unittest test_bmi_range test_weight_curves` from `inference/`.
+- All 26 pass as of Dec 19, 2026.
+- `web/.dockerignore` now leaves the `tests` folder out of the web image.
+
+### Local test servers
+
+The page was checked locally on Dec 19 with the mock FHIR server (port 3000), the inference server (4000) and the web server
+(8000): the resource list shows 12 resources and no AVS elements. The servers were stopped afterward.
+
+---
+
+# v2: changes since `main`
 
 ## 1. Model and backend fixes
 

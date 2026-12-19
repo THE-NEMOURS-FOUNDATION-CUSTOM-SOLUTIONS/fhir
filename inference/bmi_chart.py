@@ -10,6 +10,30 @@ from config import config
 
 # CDC BMI-for-age table, next to this file (see config.py)
 BMIP_CSV = config["DATA_DIR"] + "bmip.csv"
+# CDC 2022 extended BMI-for-age table (lines above the 95th percentile), downloaded unchanged from
+# https://www.cdc.gov/growthcharts/extended-bmi-data-files.htm
+EXTENDED_BMI_CSV = config["DATA_DIR"] + "bmi-age-2022.csv"
+# The lines drawn on the interactive BMI chart: CDC percentiles up to the 95th, then percentages of the 95th.
+# CDC's file has a column for 120%; the others are the 95th times that percentage, by definition.
+BMI_PERCENTILES = ["P5", "P10", "P25", "P50", "P75", "P85", "P90", "P95"]
+PERCENTS_OF_95TH = [110, 120, 130, 140]
+BMI_CURVES = BMI_PERCENTILES + [f"pct{percent}ofP95" for percent in PERCENTS_OF_95TH]
+# Oldest age (years) on the interactive charts. Keep in step with CHART_MAX_AGE in web/js/functions.js.
+BMI_CHART_MAX_AGE = 10
+# CDC's tables are by half month, so take the first row past the last age: the lines then reach the chart's edge.
+LAST_CHART_MONTH = BMI_CHART_MAX_AGE * 12 + 0.5
+
+
+def _curves(table, age_column, names):
+    """CDC's published points for each named line, unchanged. x is age in years."""
+    return {
+        name: [
+            {"x": float(months) / 12.0, "y": float(value)}
+            for months, value in zip(table[age_column], table[name])
+            if pd.notna(months) and pd.notna(value)
+        ]
+        for name in names
+    }
 
 
 def plot_bmi_percentiles(age_list,bmi_list, sex):
@@ -85,33 +109,17 @@ def get_interactive_bmi_data(age_list, bmi_list, sex, predicted=None):
     BMI measurements for an interactive frontend chart.
     """
 
-    path = BMIP_CSV
+    table = pd.read_csv(EXTENDED_BMI_CSV)
+    table = table[
+        (table["sex"] == sex) &
+        (table["agemos"] >= 24) &
+        (table["agemos"] <= LAST_CHART_MONTH)
+    ].sort_values("agemos")
 
-    bmi_data = pd.read_csv(path)
-    bmi_data["Age"] = bmi_data["Agemos"] / 12.0
-
-    bmi_data = bmi_data[
-        (bmi_data["Sex"] == sex) &
-        (bmi_data["Age"] >= 2) &
-        (bmi_data["Age"] <= 10)
-    ].sort_values("Age")
-
-    percentiles = [
-        "P5", "P10", "P25", "P50", "P75",
-        "P85", "P90", "P95", "P97"
-    ]
-
-    curves = {}
-
-    for percentile in percentiles:
-        curves[percentile] = [
-            {"x": float(age), "y": float(value)}
-            for age, value in zip(
-                bmi_data["Age"],
-                bmi_data[percentile]
-            )
-            if pd.notna(age) and pd.notna(value)
-        ]
+    for percent in PERCENTS_OF_95TH:
+        name = f"pct{percent}ofP95"
+        if name not in table:
+            table = table.assign(**{name: table["P95"] * percent / 100})
 
     observed = []
 
@@ -126,10 +134,32 @@ def get_interactive_bmi_data(age_list, bmi_list, sex, predicted=None):
             observed.append({"x": x, "y": y})
 
     return {
-        "percentiles": curves,
+        "sex": sex,
+        "percentiles": _curves(table, "agemos", BMI_CURVES),
         "observed": observed,
         "predicted": predicted or []
     }
+
+
+# CDC weight-for-age table (kg), next to this file. Added for the Weight tab's percentile curves.
+WEIGHT_CSV = config["DATA_DIR"] + "wtage.csv"
+WEIGHT_PERCENTILES = ["P3", "P5", "P10", "P25", "P50", "P75", "P90", "P95", "P97"]
+
+
+def get_weight_percentile_curves(sex):
+    """
+    CDC weight-for-age percentile curves (kg) for ages 2 to 10, for the Weight tab.
+    sex follows the CDC file: 1 = male, 2 = female.
+    """
+    if sex not in (1, 2):
+        raise ValueError("sex must be 1 (male) or 2 (female)")
+
+    table = pd.read_csv(WEIGHT_CSV)
+    table = table[
+        (table["Sex"] == sex) & (table["Agemos"] >= 24) & (table["Agemos"] <= LAST_CHART_MONTH)
+    ].sort_values("Agemos")
+
+    return {"sex": sex, "percentiles": _curves(table, "Agemos", WEIGHT_PERCENTILES)}
 
 
 if __name__ == '__main__':

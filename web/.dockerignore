@@ -8,3 +8,5 @@ __pycache__/
 Dockerfile
 .dockerignore
 launch-local.html
+
+tests

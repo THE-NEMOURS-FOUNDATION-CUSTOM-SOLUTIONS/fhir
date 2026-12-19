@@ -255,11 +255,10 @@ function get_server_response(data) {
         document.getElementById("risk").innerHTML =
             '<span class="empty-note">No risk factors found in the available record.</span>';
     }
-    document.getElementById("name").innerHTML = data['name'];
-    document.getElementById("dob").innerHTML = data['dob'];
     document.getElementById("pop3").innerHTML = data['pop3'];
     document.getElementById('plot').src = 'data:image/png;base64,' + data['img'];
     /* new chart */
+    setWeightReferenceCurves(data['weight_chart_data']);
     renderInteractiveBMIChart(data['chart_data']);
     renderChartSummary(data['chart_data']);
     renderRiskSentence(data);
@@ -267,17 +266,23 @@ function get_server_response(data) {
 }
 
 
-/* UI-014: "1 in X chance ... by age Y" sentence.
-   DRAFT wording and rounding (to be approved):
-   - Uses the prediction 3 years ahead, the same horizon as the predicted points on the chart.
-   - 50% or lower: "1 in X", X = 100 / percent, rounded.  Above 50%: "N in 10".
-   - Below 0.5%: "less than a 1 in 100 chance".
-   Wording follows Figure 4 of the paper ("unhealthy weight"). */
-function formatChance(percent) {
-    if (percent < 0.5) return "less than a 1 in 100 chance";
-    if (percent <= 50) return "a 1 in " + Math.max(2, Math.round(100 / percent)) + " chance";
-    const n = Math.min(9, Math.round(percent / 10));
-    return (n === 8 ? "an " : "a ") + n + " in 10 chance";
+/* Risk wording (demo feedback, Dec 2026): natural-frequency form used in shared decision-making,
+   "In children like {Name}, about N out of 10 are expected to develop an unhealthy weight by age X."
+   - Below 1%: "fewer than 1 out of 100".  1% to under 10%: "about N out of 100".
+   - 10% and above: "about N out of 10", N rounded and kept between 1 and 9 (never "0" or "10 out of 10").
+   - The predicted horizon is 3 years ahead, the same as the predicted points on the chart. */
+function formatRiskPhrase(percent) {
+    if (percent < 1) return "fewer than 1 out of 100";
+    if (percent < 10) return "about " + Math.round(percent) + " out of 100";
+    const n = Math.min(9, Math.max(1, Math.round(percent / 10)));
+    return "about " + n + " out of 10";
+}
+
+function formatRiskSentence(firstName, percent, age) {
+    const phrase = formatRiskPhrase(percent);
+    const verb = phrase.indexOf("about 1 out of") === 0 ? "is" : "are";
+    return "In children like " + firstName + ", " + phrase + " " + verb +
+        " expected to develop an unhealthy weight by age " + age + ".";
 }
 
 function renderRiskSentence(data) {
@@ -297,8 +302,7 @@ function renderRiskSentence(data) {
     }
 
     // textContent, not innerHTML: the name comes from the patient record.
-    el.textContent = data.first_name + " has " + formatChance(Number(prediction.percent)) +
-        " of developing an unhealthy weight by the age of " + targetAge + ".";
+    el.textContent = formatRiskSentence(data.first_name, Number(prediction.percent), targetAge);
     el.hidden = false;
 }
 
@@ -365,36 +369,332 @@ function renderChartSummary(chartData) {
 }
 
 
-/* Accessibility: name each percentile curve at its right-hand end ("5th" ... "97th"), so the
-   curves aren't told apart by colour alone. Draws only curves that end inside the chart. */
-const percentileLabelPlugin = {
-    id: "percentileLabels",
+/* ---- Shared growth-chart layout, matching the reference photos (BMICurve2.png, weightCurve.png) ---- */
+
+/* Oldest age on both charts (also BMI_CHART_MAX_AGE in inference/bmi_chart.py; restart the API after changing). */
+const CHART_MIN_AGE = 2;
+const CHART_MAX_AGE = 10;
+
+const OLIVE = "#7B701A", TEAL = "#1EA0C0", PURPLE = "#6E48F8", BLUE = "#006BDA",
+      LIGHT_BLUE = "#198ED5", GREEN = "#379B29", RED = "#BF464C", BLACK = "#000000";
+
+function curveDef(key, label, color) {
+    const name = label + (/(^|[^1])1$/.test(label) ? "st" : /(^|[^1])2$/.test(label) ? "nd"
+        : /(^|[^1])3$/.test(label) ? "rd" : "th") + " percentile";
+    return { key: key, label: label, name: name, color: color };
+}
+
+/* CDC 2022 extended BMI-for-age chart, laid out as in BMICurve2.png: percentiles up to the 95th, then dashed
+   lines at percentages of the 95th. "key" is the name the API sends (see inference/bmi_chart.py). */
+function percentOf95th(percent, color) {
+    return { key: "pct" + percent + "ofP95", label: percent + " % of 95th",
+             name: percent + "% of 95th percentile", color: color, dashed: true };
+}
+
+const BMI_CURVES = [
+    curveDef("P5", "5", TEAL), curveDef("P10", "10", PURPLE), curveDef("P25", "25", BLUE),
+    curveDef("P50", "50", BLACK), curveDef("P75", "75", GREEN), curveDef("P85", "85", BLACK),
+    curveDef("P90", "90", RED), curveDef("P95", "95", LIGHT_BLUE),
+    percentOf95th(110, BLACK), percentOf95th(120, RED), percentOf95th(130, BLACK), percentOf95th(140, RED)
+];
+
+/* CDC 2000 weight-for-age chart. */
+const WEIGHT_CURVES = [
+    curveDef("P3", "3", OLIVE), curveDef("P5", "5", TEAL), curveDef("P10", "10", PURPLE),
+    curveDef("P25", "25", BLUE), curveDef("P50", "50", BLACK), curveDef("P75", "75", GREEN),
+    curveDef("P90", "90", RED), curveDef("P95", "95", LIGHT_BLUE), curveDef("P97", "97", OLIVE)
+];
+
+/* y axes: range and labelling as in the photos, fitted to ages 2-10. The right axis repeats BMI, or shows
+   pounds (kg x 2.2, as the reference chart does). */
+const BMI_AXIS = {
+    min: 12, max: 36, step: 4, grid: 2, every: 4, title: "BMI (kg/m2)",
+    rightTitle: "BMI (kg/m2)", right: function (v) { return v; }
+};
+const WEIGHT_AXIS = {
+    min: 5, max: 55, step: 10, grid: 5, every: 10, title: "Weight (kg)",
+    rightTitle: "Weight (lb)", right: function (v) { return Math.round(v * 2.2); }
+};
+
+const CHART_FONT = "Arial, Helvetica, sans-serif";
+
+/* CDC's points joined by straight segments: no smoothing, so the line never leaves the published values. */
+function buildReferenceDatasets(defs, curves) {
+    return defs.map(function (def) {
+        const points = ((curves || {})[def.key] || [])
+            .map(function (p) { return { x: Number(p.x), y: Number(p.y) }; })
+            .filter(function (p) { return Number.isFinite(p.x) && Number.isFinite(p.y); });
+        return {
+            label: def.name,
+            curveLabel: def.label,   // drawn on the line by curveLabelPlugin
+            data: points,
+            borderColor: def.color,
+            backgroundColor: def.color,
+            borderWidth: 1.5,
+            borderDash: def.dashed ? [8, 6] : [],
+            pointRadius: 0,
+            pointHoverRadius: 5,
+            pointHoverBorderWidth: 2,
+            pointHoverBorderColor: "#FFFFFF",
+            pointHoverBackgroundColor: def.color,
+            pointHitRadius: 10,
+            fill: false,
+            showLine: true,
+            tension: 0
+        };
+    });
+}
+
+/* y values of the patient's points whose age is on the chart. */
+function valuesOnChart(points) {
+    return (points || [])
+        .filter(function (p) { return p.x >= CHART_MIN_AGE && p.x <= CHART_MAX_AGE; })
+        .map(function (p) { return p.y; });
+}
+
+/* The photo's y range, widened in whole steps when a patient value would otherwise be off the chart. */
+function axisRange(values, min, max, step) {
+    let lo = min, hi = max;
+    values.filter(Number.isFinite).forEach(function (v) {
+        while (v >= hi) hi += step;
+        while (v <= lo && lo > 0) lo = Math.max(0, lo - step);
+    });
+    return { min: lo, max: hi };
+}
+
+function buildGrowthScales(range, axis) {
+    const font = { family: CHART_FONT, size: 12, weight: "bold" };
+    const grid = { color: "#E8E8E8" };
+    const yScale = function (position, title, format) {
+        return {
+            type: "linear",
+            position: position,
+            min: range.min,
+            max: range.max,
+            grid: position === "left" ? grid : { drawOnChartArea: false },
+            ticks: {
+                stepSize: axis.grid,
+                autoSkip: false,
+                maxTicksLimit: 40,
+                color: BLACK,
+                font: font,
+                // Grid lines every axis.grid; a number only every axis.every, counted from the photo's lowest value
+                callback: function (v) { return (v - axis.min) % axis.every === 0 ? format(v) : ""; }
+            },
+            title: { display: true, text: title, color: BLACK, font: font }
+        };
+    };
+    return {
+        x: {
+            type: "linear",
+            min: CHART_MIN_AGE,
+            max: CHART_MAX_AGE,
+            grid: grid,
+            ticks: {
+                stepSize: 1,
+                autoSkip: false,
+                color: BLACK,
+                font: font,
+                callback: function (v) { return v % 2 === 0 ? v : ""; }
+            },
+            title: { display: true, text: "Age (years)", color: BLACK, font: font }
+        },
+        y: yScale("left", axis.title, function (v) { return v; }),
+        y1: yScale("right", axis.rightTitle, axis.right)
+    };
+}
+
+/* "BMI-for-age Percentiles (Girls, 2 to 10 years)". sex: 1 = male, 2 = female, as the curves were chosen. */
+function chartHeading(metric, sex) {
+    const who = sex === 2 ? "Girls, " : sex === 1 ? "Boys, " : "";
+    return metric + "-for-age Percentiles (" + who + CHART_MIN_AGE + " to " + CHART_MAX_AGE + " years)";
+}
+
+/* Height of a line at pixel x (straight between its points). */
+function lineYAt(points, x) {
+    for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        if (x <= b.x) {
+            if (x <= a.x || b.x === a.x) return a.y;
+            return a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+        }
+    }
+    return points[points.length - 1].y;
+}
+
+/* Where to write each curve's name: on its own line at the right edge, sliding left until it overlaps no
+   other name (lowest line first, as in the photos). obstacles are boxes to stay clear of (patient points).
+   curves: [{text, width, points:[{x,y}], color}] in pixels; returns [{text, x, y, width, color}], x/y = centre. */
+function placeCurveLabels(curves, area, height, obstacles) {
+    const taken = (obstacles || []).slice();
+    const placed = [];
+    curves.filter(function (c) { return c.points.length; })
+        .sort(function (a, b) { return lineYAt(b.points, area.right) - lineYAt(a.points, area.right); })
+        .forEach(function (curve) {
+            for (let right = area.right - 2; right - curve.width >= area.left; right -= 4) {
+                const x = right - curve.width / 2;
+                const y = lineYAt(curve.points, x);
+                if (y < area.top || y > area.bottom) continue;
+                const box = { x1: right - curve.width, x2: right, y1: y - height / 2, y2: y + height / 2 };
+                const overlaps = taken.some(function (t) {
+                    return box.x1 < t.x2 && t.x1 < box.x2 && box.y1 < t.y2 && t.y1 < box.y2;
+                });
+                if (overlaps) continue;
+                taken.push(box);
+                placed.push({ text: curve.text, x: x, y: y, width: curve.width, color: curve.color });
+                return;
+            }
+        });
+    return placed;
+}
+
+/* Names every percentile line on the line itself, so lines aren't told apart by colour alone. */
+const curveLabelPlugin = {
+    id: "curveLabels",
     afterDatasetsDraw: function (chart) {
         const ctx = chart.ctx;
-        const area = chart.chartArea;
         ctx.save();
-        ctx.font = "600 11px Montserrat, sans-serif";
-        ctx.fillStyle = "#34495E";
+        ctx.font = "bold 11px " + CHART_FONT;
+        ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const labels = [];
+        const curves = [], dots = [];
         chart.data.datasets.forEach(function (dataset, i) {
-            if (!dataset.curveLabel || !chart.isDatasetVisible(i)) return;
+            if (!chart.isDatasetVisible(i)) return;
             const points = chart.getDatasetMeta(i).data;
-            const last = points[points.length - 1];
-            if (!last || last.y < area.top || last.y > area.bottom) return;
-            labels.push({ text: dataset.curveLabel, y: last.y });
+            if (dataset.curveLabel) {
+                curves.push({
+                    text: dataset.curveLabel,
+                    width: ctx.measureText(dataset.curveLabel).width + 4,
+                    points: points,
+                    color: dataset.borderColor
+                });
+            } else if (dataset.isPatientPoints) {
+                points.forEach(function (p) {
+                    dots.push({ x1: p.x - 11, x2: p.x + 11, y1: p.y - 11, y2: p.y + 11 });
+                });
+            }
         });
-        // Keep neighbouring labels (e.g. 5th and 10th) at least 12px apart, working up from the bottom
-        labels.sort(function (a, b) { return b.y - a.y; });
-        for (let k = 1; k < labels.length; k++) {
-            labels[k].y = Math.min(labels[k].y, labels[k - 1].y - 12);
-        }
-        labels.forEach(function (label) {
-            ctx.fillText(label.text, area.right + 4, label.y);
+        placeCurveLabels(curves, chart.chartArea, 12, dots).forEach(function (label) {
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(label.x - label.width / 2, label.y - 6, label.width, 12);
+            ctx.fillStyle = label.color;
+            ctx.fillText(label.text, label.x, label.y);
         });
         ctx.restore();
     }
 };
+
+/* Options shared by the BMI and weight charts. */
+function buildGrowthChartOptions(heading, scales, tooltipLabel) {
+    return {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        normalized: true,
+        parsing: false,
+        interaction: { mode: "nearest", intersect: false },
+        plugins: {
+            title: {
+                display: true,
+                text: heading,
+                align: "start",
+                color: BLACK,
+                font: { family: CHART_FONT, size: 14, weight: "bold" },
+                padding: { bottom: 8 }
+            },
+            // UI-010: legend for the patient's points only (the percentile lines are named on the lines).
+            legend: {
+                display: true,
+                position: "bottom",
+                labels: {
+                    usePointStyle: true,
+                    padding: 16,
+                    filter: function (item, chartData) {
+                        return Boolean(chartData.datasets[item.datasetIndex].isPatientPoints);
+                    }
+                }
+            },
+            tooltip: {
+                enabled: true,
+                backgroundColor: "rgba(33, 37, 41, 0.92)",
+                titleColor: "#FFFFFF",
+                bodyColor: "#FFFFFF",
+                padding: 10,
+                displayColors: false,
+                callbacks: {
+                    title: function (items) {
+                        return items.length ? "Age: " + items[0].parsed.x.toFixed(2) + " years" : "";
+                    },
+                    label: tooltipLabel
+                }
+            }
+        },
+        scales: scales
+    };
+}
+
+/* Recorded and predicted points share one size so predictions don't look bigger than measurements. */
+const PATIENT_POINT_RADIUS = 7;
+const PATIENT_POINT_HOVER_RADIUS = 10;
+
+/* The patient's recorded values: solid dark dots. */
+function recordedPointsDataset(label, points) {
+    return {
+        label: label,
+        data: points,
+        showLine: false,
+        isPatientPoints: true,
+        pointStyle: "circle",
+        pointRadius: PATIENT_POINT_RADIUS,
+        pointHoverRadius: PATIENT_POINT_HOVER_RADIUS,
+        pointBackgroundColor: "#404052",
+        pointBorderColor: "#404052",
+        pointHitRadius: 14
+    };
+}
+
+
+/* Predicted points are drawn as hatched circles (circleChange.png) so they read as
+   predictions, not measurements. Returns a canvas that Chart.js uses as the point image;
+   Chart.js draws the canvas at its own pixel size (it ignores pointRadius), so the canvas must
+   be exactly `diameter` px to match the recorded dots; scaling it by devicePixelRatio would
+   make the circle that many times larger. */
+function makeHatchedPointStyle(diameter) {
+    const canvas = document.createElement("canvas");
+    canvas.width = diameter;
+    canvas.height = diameter;
+    const ctx = canvas.getContext("2d");
+
+    const lineWidth = 2;
+    const radius = diameter / 2 - lineWidth / 2;
+    const centre = diameter / 2;
+
+    ctx.beginPath();
+    ctx.arc(centre, centre, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+
+    // 45-degree stripes, clipped to the circle
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = "#D32F2F";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = -diameter; i <= diameter; i += 4) {
+        ctx.moveTo(i, diameter);
+        ctx.lineTo(i + diameter, 0);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(centre, centre, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = "#D32F2F";
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+
+    return canvas;
+}
 
 
 /* UI-007: Interactive BMI Growth Chart */
@@ -423,63 +723,8 @@ function renderInteractiveBMIChart(chartData) {
         return;
     }
 
-    const percentileNames = [
-        "P5", "P10", "P25", "P50", "P75",
-        "P85", "P90", "P95", "P97"
-    ];
-
-    const percentileColors = {
-        P5:  "#2E86DE",
-        P10: "#F39C12",
-        P25: "#27AE60",
-        P50: "#E74C3C",
-        P75: "#8E44AD",
-        P85: "#A0522D",
-        P90: "#FF66CC",
-        P95: "#7F8C8D",
-        P97: "#B5A800"
-    };
-
     // Convert percentile curves into Chart.js datasets.
-    const datasets = percentileNames.map(function (name) {
-
-        const points = (chartData.percentiles[name] || [])
-            .map(function (point) {
-                return {
-                    x: Number(point.x),
-                    y: Number(point.y)
-                };
-            })
-            .filter(function (point) {
-                return Number.isFinite(point.x) &&
-                       Number.isFinite(point.y);
-            });
-
-
-        return {
-            label: name.substring(1) + "th percentile",
-            curveLabel: name.substring(1) + "th",  // drawn at the curve's end
-            data: points,
-            borderColor: percentileColors[name],
-            backgroundColor: percentileColors[name],
-            borderWidth: name === "P50" ? 3 : 2,
-
-            // Normal points stay hidden
-            pointRadius: 0,
-
-            // Highlight the point when hovering
-            pointHoverRadius: 5,
-            pointHoverBorderWidth: 2,
-            pointHoverBorderColor: "#FFFFFF",
-            pointHoverBackgroundColor: percentileColors[name],
-
-            pointHitRadius: 10,
-            fill: false,
-            showLine: true,
-            tension: 0.15
-        };
-
-    });
+    const datasets = buildReferenceDatasets(BMI_CURVES, chartData.percentiles);
 
     // Add recorded patient BMI values.
     const observed = (chartData.observed || [])
@@ -494,21 +739,8 @@ function renderInteractiveBMIChart(chartData) {
                    Number.isFinite(point.y);
         });
 
-    datasets.push({
-        label: "Recorded BMI",
-        data: observed,
-        showLine: false,
-        isPatientPoints: true,
-        pointStyle: "circle",
-        pointRadius: 7,
-        pointHoverRadius: 10,
-        pointBackgroundColor: "#0D3F6B",
-        pointBorderColor: "#FFFFFF",
-        pointBorderWidth: 2,
-        pointHitRadius: 14
-    });
+    datasets.push(recordedPointsDataset("Recorded BMI", observed));
 
-    
     /* UI-010: Predicted BMI points, if provided by backend */
 
     const riskColors = {
@@ -548,23 +780,17 @@ function renderInteractiveBMIChart(chartData) {
             // they are larger and joined by a dashed line; recorded points have no line.
             showLine: true,
             borderColor: "#D32F2F",
-            borderWidth: 2,
+            borderWidth: 1.5,
             borderDash: [6, 5],
             isPatientPoints: true,
             // Shown in the tooltip next to the BMI.
             predictedPercentiles: predicted.map(function (point) {
                 return { percentile: point.percentile, above97: point.above97 };
             }),
-            // Red circles, like the predicted points in the paper's Figure 4.
-            // (To color by risk level again: predicted.map(p => riskColors[p.riskLevel] || "#64748B"))
-            pointStyle: "circle",
-            pointRadius: 10,
-            pointHoverRadius: 13,
-
-            pointBackgroundColor: "#D32F2F",
-
-            pointBorderColor: "#FFFFFF",
-            pointBorderWidth: 2,
+            // Hatched circles (circleChange.png): they look like predictions, not measurements.
+            pointStyle: makeHatchedPointStyle(PATIENT_POINT_RADIUS * 2),
+            pointRadius: PATIENT_POINT_RADIUS,
+            pointHoverRadius: PATIENT_POINT_HOVER_RADIUS,
             pointHitRadius: 14
         });
     }
@@ -589,112 +815,33 @@ function renderInteractiveBMIChart(chartData) {
         // Make the canvas visible before creating the chart.
         wrapper.hidden = false;
 
+        const range = axisRange(valuesOnChart(observed.concat(predicted)),
+            BMI_AXIS.min, BMI_AXIS.max, BMI_AXIS.step);
+
         bmiChartInstance = new Chart(canvas, {
             type: "line",
-
-            data: {
-                datasets: datasets
-            },
-
-            plugins: [percentileLabelPlugin],
-
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                animation: false,
-                normalized: true,
-
-                parsing: false,
-
-                // Room on the right for the percentile labels
-                layout: {
-                    padding: { right: 40 }
-                },
-
-                interaction: {
-                    mode: "nearest",
-                    intersect: false
-                },
-
-                plugins: {
-                    // UI-010: legend for the patient's points only (not the percentile curves).
-                    legend: {
-                        display: true,
-                        position: "bottom",
-                        labels: {
-                            usePointStyle: true,
-                            padding: 16,
-                            filter: function (item, chartData) {
-                                return Boolean(
-                                    chartData.datasets[item.datasetIndex].isPatientPoints
-                                );
-                            }
+            data: { datasets: datasets },
+            plugins: [curveLabelPlugin],
+            options: buildGrowthChartOptions(
+                chartHeading("BMI", chartData.sex),
+                buildGrowthScales(range, BMI_AXIS),
+                function (context) {
+                    const info = (context.dataset.predictedPercentiles || [])[context.dataIndex];
+                    if (info) {
+                        // Predicted points above the 97th are drawn at the 97th percentile's BMI.
+                        if (info.above97) {
+                            return context.dataset.label +
+                                ": at or above the 97th percentile (BMI " +
+                                context.parsed.y.toFixed(1) + " or higher)";
                         }
-                    },
-
-                    tooltip: {
-                        enabled: true,
-                        backgroundColor: "rgba(33, 37, 41, 0.92)",
-                        titleColor: "#FFFFFF",
-                        bodyColor: "#FFFFFF",
-                        padding: 10,
-                        displayColors: false,
-
-                        callbacks: {
-                            title: function (items) {
-                                if (!items.length) return "";
-
-                                return "Age: " +
-                                    items[0].parsed.x.toFixed(2) +
-                                    " years";
-                            },
-
-                            label: function (context) {
-                                const info = (context.dataset.predictedPercentiles || [])[context.dataIndex];
-                                if (info) {
-                                    // Predicted points above the 97th are drawn on the 97th curve.
-                                    if (info.above97) {
-                                        return context.dataset.label +
-                                            ": at or above the 97th percentile (BMI " +
-                                            context.parsed.y.toFixed(1) + " or higher)";
-                                    }
-                                    return context.dataset.label + ": BMI " +
-                                        context.parsed.y.toFixed(1) +
-                                        (Number.isFinite(info.percentile)
-                                            ? " (" + ordinal(info.percentile) + " percentile)"
-                                            : "");
-                                }
-                                return context.dataset.label +
-                                    ": BMI " +
-                                    context.parsed.y.toFixed(2);
-                            }
-                        }
+                        return context.dataset.label + ": BMI " +
+                            context.parsed.y.toFixed(1) +
+                            (Number.isFinite(info.percentile)
+                                ? " (" + ordinal(info.percentile) + " percentile)"
+                                : "");
                     }
-                },
-
-                scales: {
-                    x: {
-                        type: "linear",
-                        min: 2,
-                        max: 10,
-
-                        title: {
-                            display: true,
-                            text: "Age (years)"
-                        }
-                    },
-
-                    y: {
-                        min: 12,
-                        max: 26,
-
-                        title: {
-                            display: true,
-                            text: "BMI (kg/m²)"
-                        }
-                    }
-                }
-            }
+                    return context.dataset.label + ": BMI " + context.parsed.y.toFixed(2);
+                })
         });
 
         // Only hide the original image after Chart.js succeeds.
@@ -715,6 +862,45 @@ function renderInteractiveBMIChart(chartData) {
     }
 }
 
+
+
+/* ---- Weight tab: CDC weight-for-age percentile curves (Option B) ----
+   One switch. Set to false and the Weight tab goes back to showing only the recorded weights.
+   The backend sends the curves as data['weight_chart_data']; if it is missing the old chart is used. */
+const SHOW_WEIGHT_PERCENTILES = true;
+let weightReferenceCurves = null;
+
+function setWeightReferenceCurves(chartData) {
+    weightReferenceCurves =
+        chartData && chartData.percentiles ? chartData : null;
+}
+
+/* Nine CDC percentile curves, then the patient's recorded weights as dark points. */
+function buildWeightReferenceDatasets(curves, measurements) {
+    const datasets = buildReferenceDatasets(WEIGHT_CURVES, curves.percentiles);
+    datasets.push(recordedPointsDataset("Recorded weight", measurements));
+    return datasets;
+}
+
+function createWeightReferenceChart(canvas) {
+    const note = document.getElementById("weight-source-note");
+    if (note) note.hidden = false;
+
+    const range = axisRange(valuesOnChart(weightMeasurements),
+        WEIGHT_AXIS.min, WEIGHT_AXIS.max, WEIGHT_AXIS.step);
+
+    return new Chart(canvas, {
+        type: "line",
+        data: { datasets: buildWeightReferenceDatasets(weightReferenceCurves, weightMeasurements) },
+        plugins: [curveLabelPlugin],
+        options: buildGrowthChartOptions(
+            chartHeading("Weight", weightReferenceCurves.sex),
+            buildGrowthScales(range, WEIGHT_AXIS),
+            function (context) {
+                return context.dataset.label + ": " + context.parsed.y.toFixed(1) + " kg";
+            })
+    });
+}
 
 
 /* UI-008: BMI and Weight tabs */
@@ -860,6 +1046,14 @@ function showWeightChart() {
 
     if (weightChartInstance) {
         weightChartInstance.resize();
+        return;
+    }
+
+    // Option B: with CDC curves available, draw those; otherwise fall through to the original chart below.
+    const sourceNote = document.getElementById("weight-source-note");
+    if (sourceNote) sourceNote.hidden = true;
+    if (SHOW_WEIGHT_PERCENTILES && weightReferenceCurves) {
+        weightChartInstance = createWeightReferenceChart(canvas);
         return;
     }
 

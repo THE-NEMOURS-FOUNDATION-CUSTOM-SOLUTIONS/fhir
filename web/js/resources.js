@@ -1,8 +1,8 @@
 /* Healthy lifestyle resources.
    UI-019: each resource shows its name first, then its type.
-   UI-020: every resource gets the same actions (Open, Add to AVS).
-   "Add to AVS" is a LOCAL PROTOTYPE: it only marks the resource on this page.
-   Nothing is written to Epic or to the after-visit summary.
+   UI-020: every resource gets the same action (Open).
+   The "Add to AVS" buttons were removed on 2026-12-19 (decision: remove the AVS
+   system for now). A copy of the previous version is in backups/pre-avs-removal-20261219.
 
    To add or change a resource, edit RESOURCES below. Use url: null when a
    language version doesn't exist yet; the page shows "Link needed" for it. */
@@ -99,13 +99,6 @@ const LANGUAGE_NAMES = { en: "English", es: "Spanish" };
 // Language currently shown. Changed by the English/Spanish toggle (UI-021).
 let resourceLanguage = "en";
 
-// Resources marked for the AVS on this page (prototype only).
-const avsSelection = new Set();
-
-function resourceKey(resource, lang) {
-    return resource.category + "|" + resource.title + "|" + lang;
-}
-
 function makeLink(text, href, ariaLabel) {
     const a = document.createElement("a");
     a.className = "resource-btn";
@@ -150,21 +143,6 @@ function renderResources() {
                 if (url) {
                     actions.appendChild(makeLink("Open", url,
                         "Open " + resource.title + " (" + LANGUAGE_NAMES[lang] + ")"));
-
-                    const key = resourceKey(resource, lang);
-                    const avs = document.createElement("button");
-                    avs.type = "button";
-                    avs.className = "resource-btn avs-btn";
-                    const selected = avsSelection.has(key);
-                    avs.setAttribute("aria-pressed", selected ? "true" : "false");
-                    avs.textContent = selected ? "✓ Added to AVS" : "Add to AVS";
-                    avs.addEventListener("click", function () {
-                        if (avsSelection.has(key)) avsSelection.delete(key);
-                        else avsSelection.add(key);
-                        renderResources();
-                        updateAvsSummary();
-                    });
-                    actions.appendChild(avs);
                 } else {
                     // UI-021: say clearly why there is no Open button
                     const missing = document.createElement("span");
@@ -188,27 +166,6 @@ function renderResources() {
                 list.appendChild(li);
             });
     });
-}
-
-function updateAvsSummary() {
-    const el = document.getElementById("avs-selection");
-    if (!el) return;
-    const n = avsSelection.size;
-    if (n === 0) {
-        el.textContent = "No resources marked for the after-visit summary.";
-        return;
-    }
-    // Count per language, e.g. "(2 English, 1 Spanish)"
-    const perLang = {};
-    avsSelection.forEach(function (key) {
-        const lang = key.split("|").pop();
-        perLang[lang] = (perLang[lang] || 0) + 1;
-    });
-    const parts = Object.keys(LANGUAGE_NAMES)
-        .filter(function (lang) { return perLang[lang]; })
-        .map(function (lang) { return perLang[lang] + " " + LANGUAGE_NAMES[lang]; });
-    el.textContent = n + (n === 1 ? " resource" : " resources") +
-        " marked for the after-visit summary (" + parts.join(", ") + ").";
 }
 
 /* UI-021: English/Spanish toggle */
@@ -244,5 +201,4 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
     renderResources();
-    updateAvsSummary();
 });

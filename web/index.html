@@ -268,13 +268,15 @@
             padding: 32px 28px 64px;
         }
 
-        .patient-details {
-            margin-bottom: 28px;
-            text-align: left;
+        .chart-source-note {
+            margin: 6px 0 0;
+            font-size: 12px;
+            color: #4A5560;
         }
 
-        .patient-details p {
-            margin-bottom: 6px;
+        /* The note belongs to the interactive chart: hide it when the PNG fallback is showing. */
+        #interactive-chart-wrapper[hidden] + .chart-source-note {
+            display: none;
         }
 
         .dashboard-grid {
@@ -472,12 +474,6 @@
             margin-bottom: 8px;
         }
 
-        .avs-note {
-            font-size: 13px;
-            color: #34495E;
-            margin: 6px 0 0;
-        }
-
         /* UI-019 / UI-020: resource entries */
         .resource-items {
             list-style: none;
@@ -544,11 +540,6 @@
             outline-offset: 2px;
         }
 
-        .avs-btn[aria-pressed="true"] {
-            color: #FFFFFF;
-            background-color: #0D3F6B;
-        }
-
         .resource-alt {
             border-style: dashed;
         }
@@ -560,10 +551,6 @@
             border: 1px solid #F0D9A0;
             border-radius: 4px;
             padding: 3px 10px;
-        }
-
-        .avs-summary {
-            margin-top: 12px;
         }
 
         /* UI-021: English/Spanish toggle */
@@ -620,30 +607,25 @@
             outline-offset: 2px;
         }
 
-        #avs-selection {
-            font-size: 14px;
-            color: #0D3F6B;
-            margin: 0;
-        }
-        
         /* UI-007: Interactive growth chart */
 
         #interactive-chart-wrapper {
             position: relative;
             width: 100%;
-            height: 400px;
-            min-height: 400px;
+            height: 520px;
+            min-height: 520px;
             margin-bottom: 24px;
         }
 
 
         #bmiChart {
             display: block;
+            background: #FFFFFF;
         }
 
         @media (max-width: 700px) {
             #interactive-chart-wrapper {
-                height: 320px;
+                height: 420px;
             }
         }
         #bmi-chart-panel {
@@ -703,12 +685,13 @@
         #weight-chart-wrapper {
             position: relative;
             width: 100%;
-            height: 430px;
+            height: 520px;
             margin-bottom: 24px;
         }
 
         #weightChart {
             display: block;
+            background: #FFFFFF;
         }
 
         #weight-chart-message {
@@ -719,7 +702,7 @@
 
         @media (max-width: 700px) {
             #weight-chart-wrapper {
-                height: 320px;
+                height: 420px;
             }
         }
 
@@ -748,23 +731,6 @@
 
 
         /* ===================== UI-025: spacing and visual hierarchy ===================== */
-
-        /* Patient name and DOB as one clear strip at the top */
-        .patient-details {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px 32px;
-            padding: 12px 18px;
-            margin-bottom: 32px;
-            background-color: #FFFFFF;
-            border: 1px solid #D4E3EC;
-            border-radius: 8px;
-        }
-
-        .patient-details p {
-            margin: 0;
-            font-size: 15px;
-        }
 
         /* All section headings inside a column use the same style, left-aligned */
         .chart-heading-row {
@@ -871,14 +837,9 @@
         <h1 class="header-page-title">Predicted Growth</h1>
     </div>
 </header>
-<!-- replace margin top with new ui patient details and change div to growsmart-page -->
 <main class="growsmart-page">
 
-    <div class="patient-details">
-        <p id="name" style="text-align: left;"></p>
-        <p id="dob" style="text-align: left;"></p>
-
-    </div>
+    <!-- Name and DOB are not shown: the provider already sees the patient in Epic. -->
     <!-- replace bottom with new ui implementations -->
     <div class="dashboard-grid">
 
@@ -929,6 +890,9 @@
                             aria-describedby="chart-summary">
                     </canvas>
                 </div>
+                <p class="chart-source-note">
+                    Hatched circles are model predictions, not measurements. Source: Centers for Disease Control and Prevention (CDC), 2022
+                </p>
 
                 <!-- Keep original PNG fallback -->
                 <img id="plot" alt="Patient growth chart">
@@ -952,6 +916,10 @@
                             aria-label="Recorded weight over time">
                     </canvas>
                 </div>
+
+                <p class="chart-source-note" id="weight-source-note" hidden>
+                    Predicted weight is not shown; the model predicts BMI. Source: Centers for Disease Control and Prevention (CDC), 2000
+                </p>
 
                 <p id="weight-chart-message">
                     Loading weight measurements...
@@ -1079,14 +1047,6 @@
                 <div class="content resource-list" id="res-community-resources">
                     <ul class="resource-items" data-category="Community Resources"></ul>
                 </div>
-            </div>
-            <!-- UI-020: "Add to AVS" is a local prototype only -->
-            <div class="avs-summary">
-                <p id="avs-selection" aria-live="polite">No resources marked for the after-visit summary.</p>
-                <p class="avs-note">
-                    AVS = after-visit summary/patient instructions.
-                    <strong>Prototype:</strong> marking a resource here does not add it to the patient's AVS in Epic.
-                </p>
             </div>
 
 
