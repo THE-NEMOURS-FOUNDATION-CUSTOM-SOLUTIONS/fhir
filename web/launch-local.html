@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <meta charset="UTF-8" />
+        <title>Launch My APP (local mock FHIR)</title>
+        <script src="vendor/fhir-client-2.6.3.js"></script>
+    </head>
+    <body>
+        <!--
+          Development launch that bypasses the SMART sandbox (launch.smarthealthit.org).
+          Requires fhir_server/mock_fhir_server.py running on port 3000.
+          fhirServiceUrl = open FHIR server, no login / OAuth.
+        -->
+        <script>
+            // D-04: keep this launch in this window's URL (?state=...), not in a storage slot shared with
+            // other windows; otherwise a later launch elsewhere can make this window show that patient.
+            FHIR.oauth2.settings.fullSessionStorageSupport = false;
+            FHIR.oauth2.authorize({
+              fhirServiceUrl: "http://localhost:3000",
+              patientId: "d070e7dd-4d25-4c52-9fb2-78d232e1cf2c",
+              redirectUri: "index.html"
+            });
+        </script>
+    </body>
+</html>

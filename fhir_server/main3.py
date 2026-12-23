@@ -69,4 +69,4 @@ d1 = {'result': get_table(),
 
 
 if __name__ == '__main__':
-    app.run(debug=True, port=3000)
+    app.run(debug=False, port=3000)  # never Flask debug mode: its debugger can run code

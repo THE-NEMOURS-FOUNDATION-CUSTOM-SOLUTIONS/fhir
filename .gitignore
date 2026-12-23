@@ -1,1 +1,20 @@
 /venv/
+# Keys and certificates never go in the repo
+key/
+*.pem
+*.key
+.env
+.env.*
+# Python caches
+__pycache__/
+*.pyc
+# Spreadsheets and documents stay out of the repo (working files, forms)
+*.xlsx
+*.xls
+*.csv
+!inference/data/*.csv
+*.pdf
+*.docx
+# ...except the patient handouts the app links to
+!web/assets/**/*.pdf
+!web/assets/**/*.docx

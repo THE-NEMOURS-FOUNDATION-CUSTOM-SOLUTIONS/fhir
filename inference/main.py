@@ -1,16 +1,30 @@
 # import joblib
+import html
 import os
+from urllib.parse import quote
 from flask import Flask, jsonify, request
 from flask_cors import CORS, cross_origin
-
-from bmi_chart import plot_bmi_percentiles
+# for new bmi chart ui-007
+from bmi_chart import plot_bmi_percentiles, get_interactive_bmi_data, percentile_to_bmi, get_weight_percentile_curves
 from util import *
 
 DEBUG = config["DEBUG"]
 
 # from tensorflow import keras
 app = Flask(__name__)
-cors = CORS(app)
+# Refuse oversized requests. A child's full record is well under this.
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
+# Only the GrowSmart web app may call this API from a browser (InfoSec intake Q29); set the allowed origins with
+# GROWSMART_ALLOWED_ORIGINS (config.py). The @cross_origin() decorators below read this setting too.
+app.config["CORS_ORIGINS"] = config["ALLOWED_ORIGINS"]
+cors = CORS(app, origins=config["ALLOWED_ORIGINS"])
+
+
+def debug_log(*args):
+    """Per-request diagnostics. They include patient details, so they print only with GROWSMART_DEBUG=1
+    (local testing with synthetic patients). Production logs carry no patient data (InfoSec intake Q18)."""
+    if DEBUG:
+        print(*args)
 
 map_dict = read_mapping_dicts()
 
@@ -3100,7 +3114,13 @@ def observation():
 
 
 
-@app.route("/", methods=["POST", "GET"])
+@app.route("/health", methods=["GET"])
+def health():
+    """Liveness check for the container (no patient data)."""
+    return jsonify({"status": "ok"})
+
+
+@app.route("/", methods=["POST"])
 @cross_origin()
 def index():
 
@@ -3108,41 +3128,122 @@ def index():
     prrocessed_data = process_input(data, map_dict)
     prrocessed_data = map_concept_codes(prrocessed_data, map_dict)
     obser_pred_wins = determine_observ_predict_windows(prrocessed_data)  # Determine observation and prediction windows
+    debug_log("\n===== GROWSMART DIAGNOSTICS =====")
+    debug_log("Patient DOB:", prrocessed_data["patient"].birthDate.date)
+    debug_log("Selected model age:", obser_pred_wins["obser_max"])
+    debug_log("Available model ages:", list(models.keys()))
+    debug_log("Model found:", obser_pred_wins["obser_max"] in models)
+    debug_log("================================\n")
     represantation_data = extract_representations(prrocessed_data, map_dict, obser_pred_wins)
 
-    net = models.get(obser_pred_wins["obser_max"], None)[0]
-    net_reg = models.get(obser_pred_wins["obser_max"], None)[1]
+    net, net_reg = models.get(obser_pred_wins["obser_max"], (None, None))
+    reg_data = []
     if net is None:
         inference_data = {'preds': "No model available to predict for patients at this age."}
     else:
-        # reg_data = inference(represantation_data, net_reg, obser_pred_wins["obser_max"])
-        inference_data = inference(represantation_data, net, obser_pred_wins["obser_max"])
+
+        # Classification: future obesity probabilities.
+        # The age-6 risk model file was never trained (see UNTRAINED_RISK_MODELS in util.py): it gives 0% for every
+        # child, so show that risk isn't available instead. The regression below still runs.
+        if obser_pred_wins["obser_max"] in UNTRAINED_RISK_MODELS:
+            debug_log("Risk model skipped for age", obser_pred_wins["obser_max"], "-> untrained model file")
+            inference_data = {'preds': "Obesity risk is not available for children this age yet."}
+        else:
+            inference_data = inference(
+                represantation_data,
+                net,
+                obser_pred_wins["obser_max"]
+            )
+
+        # Regression: future BMI predictions (experimental).
+        # The regression checkpoints only accept the age-6 input shape, and a failure here
+        # must not take down the classification result.
+        try:
+            reg_data = inference(
+                represantation_data,
+                net_reg,
+                obser_pred_wins["obser_max"],
+                return_bmi=True
+            )
+        except RuntimeError as exc:
+            debug_log("Regression model skipped for age", obser_pred_wins["obser_max"], "->", exc)
+
+        debug_log("REGRESSION BMI PREDICTIONS:", reg_data)
+
 
     anthropometric_data = extract_anthropometric_data(prrocessed_data, obser_pred_wins["obser_max"]) # BMI during the ages
     ehr_history = extract_ehr_history(prrocessed_data, obser_pred_wins["obser_max"] * 12)
     age_l = [x / 12 for x in anthropometric_data['bmi_x']]
+    debug_log("\n===== BMI DIAGNOSTICS =====")
+    debug_log("Patient:", data['patient']['name'][0]['given'][0])
+    debug_log("BMI ages (years):", age_l)
+    debug_log("BMI values:", anthropometric_data['bmi_y'])
+    debug_log("===========================\n")
     # print(age_l, anthropometric_data['bmi_y'])
-    buf = plot_bmi_percentiles(age_l, anthropometric_data['bmi_y'], sex=1)
+    debug_log("\n===== REGRESSION MODEL DEBUG =====")
+    debug_log("Model task:", net_reg.task if net_reg is not None else None)
+    debug_log("Model age:", obser_pred_wins["obser_max"])
+    debug_log("Regression output:", reg_data)
+    debug_log("==================================\n")
+    # CDC growth tables: 1 = male, 2 = female.
+    sex_code = 2 if (data['patient'].get('gender') or '').lower() == 'female' else 1
+
+    # The regression output is treated as a BMI percentile (per the original author; not yet confirmed
+    # against the training code) and converted to BMI with the CDC L/M/S values so it can be plotted.
+    predicted_points = []
+    for point in reg_data:
+        pct = min(max(point["y"], 0.0), 100.0)
+        # The CDC L/M/S formula is unreliable above the 97th percentile (it gives BMI 43 for the 99.9th at age 7),
+        # so plot anything above the 97th on the 97th curve and flag it.
+        above_97 = pct > 97.0
+        predicted_points.append({
+            "x": point["x"],
+            "y": round(percentile_to_bmi(point["x"], min(pct, 97.0), sex_code), 1),
+            "percentile": round(pct, 1),
+            "above_97th": above_97
+            # No risk_level: the green/yellow/red thresholds are not approved yet (checklist UI-011 / D-05).
+        })
+
+    buf = plot_bmi_percentiles(age_l, anthropometric_data['bmi_y'], sex=sex_code)
 
     response_dict = {}
-    # print(data['patient']['name'][0])
-    pop3 = '''<a href="./popup3.html?name='''+data['patient']['name'][0]['given'][0]+'''" target="_blank">
-            <img src="assets/icon/info.png" alt="Button Image" height="25px"
-            style="margin-bottom: 10px; margin-left: 10px;">
+    # Patient-record text is escaped before it goes into HTML (the page inserts these as HTML),
+    # so a name or code display containing markup can't run as script.
+    given = data['patient']['name'][0]['given'][0]
+    family = data['patient']['name'][0]['family']
+    pop3 = '''<a href="./popup3.html?name=''' + html.escape(quote(given)) + '''" target="_blank">
+            <img src="assets/icon/info.png" alt="About this growth chart" height="25px">
     </a>'''
     response_dict['img' ] = buf
+    # for ui-007 for values on graphs
+    # Curves use the patient's sex (CDC coding: 1 = male, 2 = female).
+    response_dict['chart_data'] = get_interactive_bmi_data(
+        age_l,
+        anthropometric_data['bmi_y'],
+        sex=sex_code,
+        predicted=predicted_points
+    )
     response_dict['pop3'] = pop3
-    response_dict['name'] = "<b>Name: </b>"+ data['patient']['name'][0]['given'][0] + " " + data['patient']['name'][0]['family']
-    response_dict['dob'] = "<b>DOB: </b>" + data['patient']['birthDate']
+    # CDC weight-for-age curves for the Weight tab (the page ignores this key if SHOW_WEIGHT_PERCENTILES is off).
+    response_dict['weight_chart_data'] = get_weight_percentile_curves(sex_code)
+    response_dict['name'] = "<b>Name: </b>" + html.escape(given + " " + family)
+    response_dict['dob'] = "<b>DOB: </b>" + html.escape(str(data['patient']['birthDate']))
     response_dict['result'] = inference_data['preds']
+    # UI-014: numeric probabilities and first name, so the page can build the '1 in X chance' sentence.
+    response_dict['risk_predictions'] = inference_data.get('probs', [])
+    response_dict['first_name'] = data['patient']['name'][0]['given'][0]
+    # Which payer category the model used, and the insurance text it came from (for checking)
+    payer_category, payer_source = payer_from_coverage(prrocessed_data.get('coverage'))
+    response_dict['payer'] = {'category': payer_category, 'source': payer_source}
+    response_dict['model_age'] = obser_pred_wins["obser_max"]
     response_dict['risk'] = ehr_history['moc_data']
     #########################################################################
     return jsonify(response_dict)
 
 
 if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 4000))
-    if DEBUG:
-        app.run(debug=True, host='0.0.0.0', port=port)
-    else:
-        app.run(debug=True, host='0.0.0.0', port=port, ssl_context=('./key/cert.pem', './key/key.pem'))
+    # Local / simple runs. The container runs gunicorn instead (see Dockerfile).
+    # Never Flask's debug mode: its interactive debugger lets anyone who can reach the server run code on it.
+    # Listens on this computer only unless GROWSMART_HOST says otherwise; HTTPS only if a certificate is given.
+    tls = (config["TLS_CERT"], config["TLS_KEY"]) if config["TLS_CERT"] and config["TLS_KEY"] else None
+    app.run(debug=False, host=config["HOST"], port=config["PORT"], ssl_context=tls)

@@ -3,18 +3,27 @@
     <head>
         <meta charset="UTF-8" />
         <title>Launch My APP</title>
-        <script src="https://cdn.jsdelivr.net/npm/fhirclient/build/fhir-client.js"></script>
+        <script src="vendor/fhir-client-2.6.3.js"></script>
     </head>
     <body>
         <script>
+            // D-04: keep this launch in this window's URL (?state=...), not in a storage slot shared with
+            // other windows; otherwise a later launch elsewhere can make this window show that patient.
+            FHIR.oauth2.settings.fullSessionStorageSupport = false;
             FHIR.oauth2.authorize({
               clientId: "my_web_app",
 
-              // The scopes that you request from the EHR. In this case we want to:
+              // The scopes that you request from the EHR. Only what the app reads (minimum necessary,
+              // InfoSec intake Q11), all read-only:
               // launch            - Get the launch context
               // openid & fhirUser - Get the current user
-              // patient/*.read    - Read patient data
-              scope: "launch openid fhirUser patient/*.read",
+              // patient/Patient, Observation, Condition, MedicationRequest - the model's inputs
+              // patient/Medication          - medication names behind MedicationRequest references
+              // patient/Coverage, ExplanationOfBenefit - payer (public/private) for the model
+              // Add a resource type here if the app starts reading a new one, or that request will be refused.
+              scope: "launch openid fhirUser patient/Patient.read patient/Observation.read patient/Condition.read "
+                   + "patient/MedicationRequest.read patient/Medication.read "
+                   + "patient/Coverage.read patient/ExplanationOfBenefit.read",
               redirectUri: "index.html"
             });
         </script>
